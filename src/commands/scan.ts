@@ -101,7 +101,9 @@ export function groupFindings(findings: ScanFinding[]): FindingGroup[] {
 
   findings.forEach((finding, index) => {
     const kind = groupKind(finding);
-    const identity = kind === "value"
+    const identity = finding.patternId === "pem-private-key"
+      ? `${finding.filePath}:${finding.line}`
+      : kind === "value"
       ? finding.matchFingerprint ?? finding.redactedMatch ?? finding.matchPreview
       : "";
     const key = `${finding.patternId}\u0000${identity}`;
