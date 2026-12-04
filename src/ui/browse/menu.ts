@@ -1,6 +1,6 @@
 import { colors } from "@cliffy/ansi/colors";
 import { Keypress } from "@cliffy/keypress";
-import { hexToBytes } from "@noble/hashes/utils";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import {
   decodePointer,
   generateSecretKey,

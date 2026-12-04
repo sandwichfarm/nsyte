@@ -34,13 +34,19 @@ export function createEventSync(eventStore: EventStore, pool: SyncLoaderPool) {
     for (const outcome of outcomes) {
       if (outcome.state === "error") {
         log.warn(`Could not finish syncing ${outcome.relay}: ${getErrorMessage(outcome.error)}`);
+      } else if (outcome.state === "incomplete") {
+        log.warn(
+          `Partial sync from ${outcome.relay}: pagination could not retrieve all events${
+            outcome.incomplete ? ` at timestamp ${outcome.incomplete.timestamp}` : ""
+          }.`,
+        );
       } else if (outcome.fallbackReason) {
         log.debug(
           `Using paginated requests for ${outcome.relay}: ${outcome.fallbackReason.message}`,
         );
       }
     }
-    if (!outcomes.some((outcome) => outcome.state === "complete")) {
+    if (!outcomes.some(({ state }) => state === "complete" || state === "incomplete")) {
       throw new Error(
         "Unable to sync events from any relay. Check your relay URLs and connection.",
       );

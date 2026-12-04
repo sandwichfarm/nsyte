@@ -142,7 +142,7 @@ export async function listRemoteFilesWithProgress(
 
   const events = await syncEvents(mergedRelays, filter, (status) => {
     const completed = Object.values(status.relays).filter((relay) =>
-      ["complete", "error", "skipped"].includes(relay.state)
+      ["complete", "incomplete", "error", "skipped"].includes(relay.state)
     ).length;
     renderLoadingScreen(
       "Loading files from relays...",

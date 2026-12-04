@@ -11,10 +11,9 @@ let
     inherit version src;
 
     entrypoint = "src/cli.ts";
-    denoDepsHash = "sha256-jAcJqwj4V4J2vY14AaFtG4CYlpSI5HruS0y5sSoZG0Y=";
+    denoDepsHash = "sha256-caJWOUsX5UOaGs2DkzniiiVs/1ac+1CoXPFdUy7Cz/k=";
 
     runFlags = [
-      "--vendor=true"
       "--allow-run"
       "--allow-read"
       "--allow-write"
