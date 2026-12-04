@@ -1,6 +1,7 @@
 import { colors } from "@cliffy/ansi/colors";
 import { extname, normalize } from "@std/path";
 import nsyte from "./root.ts";
+import { getDisplayManager } from "../lib/display-mode.ts";
 import {
   scanDirectory,
   type ScanFinding,
@@ -129,6 +130,7 @@ export function groupFindings(findings: ScanFinding[]): FindingGroup[] {
   return [...groups.values()]
     .map(({ group, files, order }) => {
       group.fileCount = files.length;
+      group.locations.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
       if (group.kind === "file") group.value = describeFiles(files);
       if (group.kind === "unreadable") group.value = "could not be read";
       return { group, order };
@@ -264,7 +266,10 @@ export function formatSummary(result: ScanResult): string[] {
 /**
  * Plain-language verdict explaining what the groups mean and what to do.
  */
-export function formatVerdict(groups: FindingGroup[]): string[] {
+export function formatVerdict(
+  groups: FindingGroup[],
+  context: "scan" | "deploy" = "scan",
+): string[] {
   const values = groups.filter((group) => group.kind === "value");
   const likely = values.filter((group) => group.severity === "high").length;
   const maybe = values.length - likely;
@@ -280,7 +285,9 @@ export function formatVerdict(groups: FindingGroup[]): string[] {
     lines.push(
       `  ${
         colors.red(likely === 1 ? "1 looks like a real secret" : `${likely} look like real secrets`)
-      } — remove ${likely === 1 ? "it" : "them"} or add the files to .nsyte-ignore.`,
+      } — remove ${likely === 1 ? "it" : "them"} ${
+        context === "deploy" ? "or add the files to .nsyte-ignore." : "before deploying."
+      }`,
     );
   }
   if (maybe > 0) {
@@ -328,6 +335,7 @@ function getOutputWidth(): number {
 
 /** Whether a single keypress can be read without blocking a script or CI job. */
 function canReadKeypress(): boolean {
+  if (getDisplayManager().isNonInteractive() || Deno.env.get("CI")) return false;
   try {
     return Deno.stdin.isTerminal() && Deno.stdout.isTerminal();
   } catch {
@@ -377,6 +385,8 @@ export interface ScanReportOptions {
   interactive?: boolean;
   /** Override the output width (defaults to the terminal width, or 80) */
   width?: number;
+  /** Which command is reporting; tailors the advice in the verdict */
+  context?: "scan" | "deploy";
 }
 
 /**
@@ -430,7 +440,7 @@ export async function displayScanReport(
   }
 
   console.log("");
-  for (const line of formatVerdict(groups)) console.log(line);
+  for (const line of formatVerdict(groups, options.context)) console.log(line);
   console.log("");
 }
 

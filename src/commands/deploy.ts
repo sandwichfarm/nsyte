@@ -500,6 +500,7 @@ export async function deployCommand(
         await displayScanReport(scanResult, {
           verbose: options.verbose,
           interactive: !options.nonInteractive,
+          context: "deploy",
         });
 
         const groups = groupFindings(scanResult.findings);

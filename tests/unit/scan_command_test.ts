@@ -181,7 +181,9 @@ Deno.test("formatVerdict", async (t) => {
       finding({ filePath: ".env", line: 0, patternId: "dotenv-file", matchPreview: ".env" }),
     ]);
     const text = formatVerdict(groups).map(plain).join("\n");
-    assertEquals(text.includes("1 looks like a real secret — remove it"), true);
+    assertEquals(text.includes("1 looks like a real secret — remove it before deploying"), true);
+    const deployText = formatVerdict(groups, "deploy").map(plain).join("\n");
+    assertEquals(deployText.includes("add the files to .nsyte-ignore"), true);
     assertEquals(text.includes("1 may be a secret — 64-char hex is usually a hash"), true);
     assertEquals(text.includes("1 file has a sensitive name"), true);
   });

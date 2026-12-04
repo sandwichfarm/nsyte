@@ -234,6 +234,13 @@ Deno.test("redactMatch", async (t) => {
     assertEquals(redactMatch("env-secret", "TOKEN: abc"), "TOKEN: …");
   });
 
+  await t.step("redacts only the value, not the rest of the matched text", () => {
+    const minified = scanContent("a.js", `{password:"hunter2",user:"bob",id:12345678}`, "medium");
+    assertEquals(minified[0].redactedMatch, 'password:"h…');
+    const query = scanContent("a.txt", "x?secret=abc&relay=wss://relay.example.com", "medium");
+    assertEquals(query[0].redactedMatch, "secret=…");
+  });
+
   await t.step("never reveals the tail of a bunker URL", () => {
     const redacted = redactMatch(
       "bunker-url",

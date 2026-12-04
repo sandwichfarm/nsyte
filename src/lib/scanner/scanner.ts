@@ -46,9 +46,13 @@ export function redactMatch(patternId: string, match: string): string {
       return "bunker://" + redactValue(body, false);
     }
     case "env-secret": {
-      const assignment = match.match(/^(.*?[=:]\s*)(.*)$/);
-      if (assignment) return assignment[1] + redactValue(assignment[2], false);
-      return redactValue(match, false);
+      // Keep the key and any opening quote; redact only the value itself, which
+      // ends at the first quote or delimiter. Scaling the reveal to the whole
+      // regex span (e.g. `"hunter2",user:"bob"`) would expose short secrets.
+      const assignment = match.match(/^(.*?[=:]\s*["'`]?)(.*)$/);
+      if (!assignment) return redactValue(match, false);
+      const value = assignment[2].split(/["'`,;&)}\]\s]/)[0];
+      return assignment[1] + redactValue(value, false);
     }
   }
   for (const prefix of PUBLIC_PREFIXES) {
