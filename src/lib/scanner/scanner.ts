@@ -51,7 +51,7 @@ export function redactMatch(patternId: string, match: string): string {
       // regex span (e.g. `"hunter2",user:"bob"`) would expose short secrets.
       const assignment = match.match(/^(.*?[=:]\s*["'`]?)(.*)$/);
       if (!assignment) return redactValue(match, false);
-      const value = assignment[2].split(/["'`,;&)}\]\s]/)[0];
+      const value = assignment[2].split(/["'`,;#&)}\]<>\s]/)[0];
       return assignment[1] + redactValue(value, false);
     }
   }
