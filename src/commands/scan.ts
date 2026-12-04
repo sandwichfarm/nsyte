@@ -1,5 +1,5 @@
 import { colors } from "@cliffy/ansi/colors";
-import { normalize } from "@std/path";
+import { extname, normalize } from "@std/path";
 import nsyte from "./root.ts";
 import {
   scanDirectory,
@@ -8,173 +8,429 @@ import {
   type ScanResult,
 } from "../lib/scanner/mod.ts";
 
+/** Maximum number of grouped findings shown before the list is collapsed. */
+export const MAX_VISIBLE_GROUPS = 10;
+
+/** Maximum number of locations listed under a group in verbose mode. */
+const MAX_VERBOSE_LOCATIONS = 20;
+
+/** Fallback width when stdout is not a terminal. */
+const DEFAULT_WIDTH = 80;
+
+/** Whether a group describes a secret-looking value or a file that was flagged by name. */
+type GroupKind = "value" | "file" | "unreadable";
+
 /**
- * Format scan findings for display.
- * The default view summarizes findings and affected files by severity.
- * Verbose mode expands the findings, grouped by file and ordered by severity score.
+ * Findings that share a pattern and an identical matched value (or, for
+ * filename findings, the same pattern), collected across every file.
+ */
+export interface FindingGroup {
+  kind: GroupKind;
+  patternId: string;
+  severity: ScanFinding["severity"];
+  /** Short human-readable label, e.g. "64-char hex" */
+  label: string;
+  /** Partially redacted value, or the flagged filename(s) */
+  value: string;
+  /** Unique `file:line` (or `file`) locations, in scan order */
+  locations: string[];
+  /** Number of distinct files the group appears in */
+  fileCount: number;
+}
+
+const SHORT_LABELS: Record<string, string> = {
+  "nsec-key": "Nostr private key",
+  "nbunksec": "Bunker secret",
+  "bunker-url": "Bunker URL",
+  "hex-64": "64-char hex",
+  "env-secret": "Secret assignment",
+  "pem-private-key": "PEM private key",
+  "high-entropy": "Random-looking string",
+  "dotenv-file": ".env file",
+  "pem-file": "Key / certificate file",
+  "credentials-file": "Credentials file",
+  "unreadable-file": "Unreadable file",
+};
+
+const SEVERITY_RANK: Record<ScanFinding["severity"], number> = {
+  high: 0,
+  medium: 1,
+  warning: 2,
+  low: 3,
+};
+
+const KIND_RANK: Record<GroupKind, number> = { value: 0, file: 1, unreadable: 2 };
+
+function groupKind(finding: ScanFinding): GroupKind {
+  if (finding.patternId === "unreadable-file") return "unreadable";
+  return finding.line === 0 ? "file" : "value";
+}
+
+function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+/**
+ * Describe the files in a filename-only group: the shared filename,
+ * or the distinct extensions when the names differ (e.g. `*.pem, *.key`).
+ */
+function describeFiles(filePaths: string[]): string {
+  const names = [...new Set(filePaths.map((path) => path.split("/").pop() ?? path))];
+  if (names.length === 1) return names[0];
+  const extensions = [...new Set(names.map((name) => extname(name)).filter(Boolean))];
+  if (extensions.length > 0 && extensions.length < names.length) {
+    return extensions.map((ext) => `*${ext}`).join(", ");
+  }
+  return names.join(", ");
+}
+
+/**
+ * Group findings so that the same value found in many files is reported once.
+ *
+ * - Value findings group by pattern + fingerprint of the full match.
+ * - Filename findings (line 0) group by pattern.
+ *
+ * Groups are ordered so the most likely real secrets come first: by kind
+ * (values, then filenames, then unreadable files), by severity, and then by
+ * how widely the value is repeated (a value in 240 files is most likely a
+ * hash or public id, so it sorts last).
+ */
+export function groupFindings(findings: ScanFinding[]): FindingGroup[] {
+  const groups = new Map<string, { group: FindingGroup; files: string[]; order: number }>();
+
+  findings.forEach((finding, index) => {
+    const kind = groupKind(finding);
+    const identity = kind === "value"
+      ? finding.matchFingerprint ?? finding.redactedMatch ?? finding.matchPreview
+      : "";
+    const key = `${finding.patternId}\u0000${identity}`;
+    let entry = groups.get(key);
+    if (!entry) {
+      entry = {
+        group: {
+          kind,
+          patternId: finding.patternId,
+          severity: finding.severity,
+          label: SHORT_LABELS[finding.patternId] ?? finding.patternName,
+          value: finding.redactedMatch ?? finding.matchPreview,
+          locations: [],
+          fileCount: 0,
+        },
+        files: [],
+        order: index,
+      };
+      groups.set(key, entry);
+    }
+    const location = finding.line > 0 ? `${finding.filePath}:${finding.line}` : finding.filePath;
+    if (!entry.group.locations.includes(location)) entry.group.locations.push(location);
+    if (!entry.files.includes(finding.filePath)) entry.files.push(finding.filePath);
+  });
+
+  return [...groups.values()]
+    .map(({ group, files, order }) => {
+      group.fileCount = files.length;
+      if (group.kind === "file") group.value = describeFiles(files);
+      if (group.kind === "unreadable") group.value = "could not be read";
+      return { group, order };
+    })
+    .sort((a, b) =>
+      KIND_RANK[a.group.kind] - KIND_RANK[b.group.kind] ||
+      SEVERITY_RANK[a.group.severity] - SEVERITY_RANK[b.group.severity] ||
+      a.group.fileCount - b.group.fileCount ||
+      a.order - b.order
+    )
+    .map(({ group }) => group);
+}
+
+/** Shorten text to `max` columns, ending with an ellipsis. */
+function truncateEnd(text: string, max: number): string {
+  if (text.length <= max) return text;
+  if (max <= 1) return "…".slice(0, max);
+  return text.slice(0, max - 1) + "…";
+}
+
+/** Shorten a path to `max` columns, keeping its end (the file name and line). */
+function truncateStart(text: string, max: number): string {
+  if (text.length <= max) return text;
+  if (max <= 1) return "…".slice(0, max);
+  return "…" + text.slice(text.length - (max - 1));
+}
+
+/** Describe where a group was found, fitted into `max` columns. */
+function formatWhere(locations: string[], max: number): string {
+  if (locations.length === 0) return "";
+  if (locations.length === 2) {
+    const both = `${locations[0]}, ${locations[1]}`;
+    if (both.length <= max) return both;
+  }
+  const rest = locations.length - 1;
+  const suffix = rest > 0 ? ` +${rest} more` : "";
+  return truncateStart(locations[0], Math.max(1, max - suffix.length)) + suffix;
+}
+
+function severityTag(group: FindingGroup): string {
+  if (group.kind !== "value") return colors.dim("FILE");
+  switch (group.severity) {
+    case "high":
+      return colors.red("HIGH");
+    case "medium":
+      return colors.yellow("MED ");
+    case "warning":
+      return colors.yellow("WARN");
+    default:
+      return colors.dim("LOW ");
+  }
+}
+
+function labelColor(group: FindingGroup): (text: string) => string {
+  if (group.kind !== "value") return (text) => text;
+  if (group.severity === "high") return colors.red;
+  if (group.severity === "low") return colors.dim;
+  return colors.yellow;
+}
+
+/**
+ * Format groups as aligned rows, exactly one terminal line each.
+ * Columns: severity · label · redacted value · file count · locations.
+ */
+export function formatGroupLines(groups: FindingGroup[], width = DEFAULT_WIDTH): string[] {
+  if (groups.length === 0) return [];
+  const counts = groups.map((group) => plural(group.fileCount, "file"));
+  let labelWidth = Math.min(22, Math.max(...groups.map((group) => group.label.length)));
+  let valueWidth = Math.min(24, Math.max(...groups.map((group) => group.value.length)));
+  let countWidth = Math.max(...counts.map((count) => count.length));
+  const fixed = () =>
+    2 + 4 + 2 + labelWidth + 2 + valueWidth + 2 + (countWidth ? countWidth + 2 : 0);
+
+  // On narrow terminals, give the locations column room: first drop the file-count
+  // column (the "+N more" suffix already conveys it), then shrink value and label.
+  const minWhere = 26;
+  if (width - fixed() < minWhere) countWidth = 0;
+  while (width - fixed() < minWhere && valueWidth > 14) valueWidth--;
+  while (width - fixed() < minWhere && labelWidth > 12) labelWidth--;
+  const whereWidth = Math.max(1, width - fixed());
+
+  return groups.map((group, index) => {
+    const label = truncateEnd(group.label, labelWidth).padEnd(labelWidth);
+    const value = truncateEnd(group.value, valueWidth).padEnd(valueWidth);
+    const count = countWidth ? `${colors.dim(counts[index].padEnd(countWidth))}  ` : "";
+    const where = formatWhere(group.locations, whereWidth);
+    return `  ${severityTag(group)}  ${labelColor(group)(label)}  ${value}  ${count}${where}`;
+  });
+}
+
+/**
+ * Format findings as grouped rows.
+ * Verbose mode lists each group's locations underneath it.
  */
 export function formatFindings(
   findings: ScanFinding[],
-  expanded = false,
+  options: { verbose?: boolean; width?: number } = {},
 ): string[] {
-  const severityOrder: Record<ScanFinding["severity"], number> = {
-    high: 4,
-    medium: 3,
-    warning: 2,
-    low: 1,
-  };
-  const findingsByFile = new Map<string, ScanFinding[]>();
-  for (const finding of findings) {
-    const fileFindings = findingsByFile.get(finding.filePath) ?? [];
-    fileFindings.push(finding);
-    findingsByFile.set(finding.filePath, fileFindings);
-  }
+  const width = options.width ?? DEFAULT_WIDTH;
+  const groups = groupFindings(findings);
+  const rows = formatGroupLines(groups, width);
+  if (!options.verbose) return rows;
 
-  if (!expanded) {
-    const severityLabels: Array<{
-      severity: ScanFinding["severity"];
-      label: string;
-      color: (text: string) => string;
-    }> = [
-      { severity: "high", label: "HIGH", color: colors.red },
-      { severity: "medium", label: "MEDIUM", color: colors.yellow },
-      { severity: "warning", label: "WARNING", color: colors.yellow },
-      { severity: "low", label: "LOW", color: colors.dim },
+  return groups.flatMap((group, index) => {
+    if (group.locations.length < 2) return [rows[index]];
+    const shown = group.locations.slice(0, MAX_VERBOSE_LOCATIONS);
+    const extra = group.locations.length - shown.length;
+    return [
+      rows[index],
+      ...shown.map((location) => colors.dim(`          ${truncateStart(location, width - 10)}`)),
+      ...(extra > 0 ? [colors.dim(`          … ${extra} more`)] : []),
     ];
-
-    return severityLabels.flatMap(({ severity, label, color }) => {
-      const severityFindings = findings.filter((finding) => finding.severity === severity);
-      if (severityFindings.length === 0) return [];
-      const affectedFiles = new Set(severityFindings.map((finding) => finding.filePath)).size;
-      const findingLabel = severityFindings.length === 1 ? "finding" : "findings";
-      const fileLabel = affectedFiles === 1 ? "file" : "files";
-      return [
-        `  ${
-          color(label.padEnd(7))
-        } ${severityFindings.length} ${findingLabel} across ${affectedFiles} ${fileLabel}`,
-      ];
-    });
-  }
-
-  const fileScores = new Map<string, number>();
-  for (const [filePath, fileFindings] of findingsByFile) {
-    fileScores.set(
-      filePath,
-      fileFindings.reduce((total, finding) => total + severityOrder[finding.severity], 0),
-    );
-  }
-
-  const files = [...findingsByFile.entries()].sort(([pathA], [pathB]) => {
-    return (fileScores.get(pathB)! - fileScores.get(pathA)!) || pathA.localeCompare(pathB);
   });
-
-  const lines: string[] = [];
-  for (const [filePath, fileFindings] of files) {
-    lines.push(`  ${filePath}`);
-    fileFindings.sort((a, b) =>
-      severityOrder[b.severity] - severityOrder[a.severity] || a.line - b.line
-    );
-    for (const finding of fileFindings) {
-      const severityColor = finding.severity === "high"
-        ? colors.red
-        : finding.severity === "low"
-        ? colors.dim
-        : colors.yellow;
-      const location = finding.line > 0 ? `line ${finding.line}` : "file";
-      const tag = severityColor(`[${finding.severity.toUpperCase()}]`);
-      const patternName = severityColor(finding.patternName);
-      lines.push(
-        `    - ${location} | ${patternName} (${colors.dim(finding.matchPreview)}) | ${tag}`,
-      );
-    }
-  }
-
-  return lines;
 }
 
 /**
- * Format the scan summary table.
+ * One-line scan header: what needs review, plus scan statistics.
  */
 export function formatSummary(result: ScanResult): string[] {
-  const lines: string[] = [];
-  const highCount = result.findings.filter((f) => f.severity === "high").length;
-  const mediumCount = result.findings.filter(
-    (f) => f.severity === "medium",
-  ).length;
-  const lowCount = result.findings.filter((f) => f.severity === "low").length;
-  const warningCount = result.findings.filter(
-    (f) => f.severity === "warning",
-  ).length;
-
-  lines.push("");
-  lines.push(colors.bold("  Scan Results"));
-  lines.push(colors.dim("  " + "\u2500".repeat(40)));
-  lines.push(`  Files scanned:    ${result.filesScanned}`);
-  lines.push(`  Files skipped:    ${result.filesSkipped} (binary)`);
-
-  if (result.findings.length > 0) {
-    lines.push(
-      `  Findings:         ${colors.bold(String(result.findings.length))}`,
-    );
-    if (highCount > 0) {
-      lines.push(`    ${colors.red("High severity:")}  ${highCount}`);
-    }
-    if (mediumCount > 0) {
-      lines.push(`    ${colors.yellow("Medium severity:")} ${mediumCount}`);
-    }
-    if (lowCount > 0) {
-      lines.push(`    ${colors.dim("Low severity:")}    ${lowCount}`);
-    }
-    if (warningCount > 0) {
-      lines.push(`    ${colors.yellow("Warnings:")}        ${warningCount}`);
-    }
-  } else {
-    lines.push(colors.green(`  Findings:         0`));
-  }
-
-  lines.push(colors.dim(`  Scan level:       ${result.scanLevel}`));
-  lines.push(colors.dim(`  Duration:         ${result.duration}ms`));
-  lines.push(colors.dim("  " + "\u2500".repeat(40)));
-  lines.push("");
-
-  return lines;
+  const groupCount = groupFindings(result.findings).length;
+  const skipped = result.filesSkipped > 0 ? ` (${result.filesSkipped} binary skipped)` : "";
+  const stats = colors.dim(
+    ` · ${
+      plural(result.filesScanned, "file")
+    } scanned${skipped} · ${result.scanLevel} level · ${result.duration}ms`,
+  );
+  const headline = groupCount === 0
+    ? colors.green("No secrets found")
+    : colors.bold(`${plural(groupCount, "thing")} to review`);
+  return [`  ${headline}${stats}`];
 }
 
 /**
- * Display the full scan report: summary + optional findings detail.
+ * Plain-language verdict explaining what the groups mean and what to do.
  */
-export function displayScanReport(
-  result: ScanResult,
-  quiet = false,
-  verbose = false,
-): void {
-  // Always show summary
-  const summaryLines = formatSummary(result);
-  for (const line of summaryLines) {
-    console.log(line);
-  }
+export function formatVerdict(groups: FindingGroup[]): string[] {
+  const values = groups.filter((group) => group.kind === "value");
+  const likely = values.filter((group) => group.severity === "high").length;
+  const maybe = values.length - likely;
+  const flaggedFiles = new Set(
+    groups.filter((group) => group.kind === "file").flatMap((group) => group.locations),
+  ).size;
+  const unreadable = groups
+    .filter((group) => group.kind === "unreadable")
+    .reduce((total, group) => total + group.fileCount, 0);
 
-  // Show findings detail unless --quiet
-  if (!quiet && result.findings.length > 0) {
-    console.log(colors.bold("  Findings:"));
-    console.log("");
-    const findingLines = formatFindings(result.findings, verbose);
-    for (const line of findingLines) {
-      console.log(line);
-    }
-    console.log("");
-  }
-
-  // Final verdict
-  if (result.findings.length === 0) {
-    console.log(colors.green("  No secrets detected."));
-  } else {
-    console.log(
-      colors.yellow(
-        `  ${result.findings.length} potential secret(s) found. Review before deploying.`,
-      ),
+  const lines: string[] = [];
+  if (likely > 0) {
+    lines.push(
+      `  ${
+        colors.red(likely === 1 ? "1 looks like a real secret" : `${likely} look like real secrets`)
+      } — remove ${likely === 1 ? "it" : "them"} or add the files to .nsyte-ignore.`,
     );
   }
+  if (maybe > 0) {
+    const hasHex = values.some((group) => group.patternId === "hex-64");
+    const hasEntropy = values.some((group) => group.patternId === "high-entropy");
+    const hint = hasHex
+      ? "64-char hex is usually a hash, pubkey or event id."
+      : hasEntropy
+      ? "long random-looking strings are often bundled hashes or ids."
+      : "check whether they are real credentials.";
+    lines.push(
+      `  ${colors.yellow(maybe === 1 ? "1 may be a secret" : `${maybe} may be secrets`)} — ${hint}`,
+    );
+  }
+  if (flaggedFiles > 0) {
+    lines.push(
+      `  ${
+        colors.dim(
+          `${plural(flaggedFiles, "file")} ${flaggedFiles === 1 ? "has a" : "have"} sensitive name${
+            flaggedFiles === 1 ? "" : "s"
+          }`,
+        )
+      } — check ${flaggedFiles === 1 ? "it is" : "they are"} meant to be public.`,
+    );
+  }
+  if (unreadable > 0) {
+    lines.push(
+      `  ${
+        colors.dim(`${plural(unreadable, "file")} could not be read`)
+      } — the scan is incomplete for ${unreadable === 1 ? "it" : "them"}.`,
+    );
+  }
+  return lines;
+}
+
+/** Terminal width, or a fixed fallback when output is not a terminal. */
+function getOutputWidth(): number {
+  try {
+    if (Deno.stdout.isTerminal()) return Deno.consoleSize().columns;
+  } catch {
+    // Fall through to the default width
+  }
+  return DEFAULT_WIDTH;
+}
+
+/** Whether a single keypress can be read without blocking a script or CI job. */
+function canReadKeypress(): boolean {
+  try {
+    return Deno.stdin.isTerminal() && Deno.stdout.isTerminal();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Show the "press e to expand" footer and wait for one key.
+ * Returns true if the user asked to see the hidden groups.
+ */
+async function promptExpand(hiddenCount: number): Promise<boolean> {
+  const encoder = new TextEncoder();
+  await Deno.stdout.write(encoder.encode(
+    `  ${colors.dim(`… ${hiddenCount} more`)}  ${colors.inverse(" e ")} ${
+      colors.dim("show all   any other key: continue")
+    }`,
+  ));
+
+  const buffer = new Uint8Array(8);
+  let key: number | null = null;
+  Deno.stdin.setRaw(true);
+  try {
+    const bytesRead = await Deno.stdin.read(buffer);
+    key = bytesRead ? buffer[0] : null;
+  } finally {
+    Deno.stdin.setRaw(false);
+    await Deno.stdout.write(encoder.encode("\r\x1b[2K"));
+  }
+
+  if (key === 0x03) {
+    // Ctrl+C while in raw mode
+    Deno.exit(130);
+  }
+  return key === 0x65 || key === 0x45; // "e" or "E"
+}
+
+/**
+ * Options for {@link displayScanReport}.
+ */
+export interface ScanReportOptions {
+  /** Show the header and verdict only */
+  quiet?: boolean;
+  /** List every group, with each group's locations */
+  verbose?: boolean;
+  /** Allow waiting for a keypress to expand collapsed groups (default true; still requires a TTY) */
+  interactive?: boolean;
+  /** Override the output width (defaults to the terminal width, or 80) */
+  width?: number;
+}
+
+/**
+ * Display the full scan report: header, grouped findings and verdict.
+ *
+ * At most {@link MAX_VISIBLE_GROUPS} groups are shown unless verbose; high-severity
+ * groups are never hidden. On a TTY the user can press `e` to reveal the rest;
+ * elsewhere a hint to rerun with `-v` is printed and nothing blocks.
+ */
+export async function displayScanReport(
+  result: ScanResult,
+  options: ScanReportOptions = {},
+): Promise<void> {
+  const { quiet = false, verbose = false, interactive = true } = options;
+  const width = options.width ?? getOutputWidth();
+  const groups = groupFindings(result.findings);
+
+  console.log("");
+  for (const line of formatSummary(result)) console.log(line);
+
+  if (groups.length === 0) {
+    console.log("");
+    return;
+  }
+
+  if (!quiet) {
+    console.log("");
+    if (verbose) {
+      for (const line of formatFindings(result.findings, { verbose: true, width })) {
+        console.log(line);
+      }
+    } else {
+      const rows = formatGroupLines(groups, width);
+      const highCount = groups.filter((g) => g.kind === "value" && g.severity === "high").length;
+      let visible = Math.max(MAX_VISIBLE_GROUPS, highCount);
+      // Hiding a single row saves nothing; just show it.
+      if (rows.length - visible <= 1) visible = rows.length;
+
+      for (const line of rows.slice(0, visible)) console.log(line);
+      const hidden = rows.slice(visible);
+      if (hidden.length > 0) {
+        if (interactive && canReadKeypress() && await promptExpand(hidden.length)) {
+          for (const line of hidden) console.log(line);
+        } else {
+          console.log(
+            colors.dim(`  … ${hidden.length} more — run with -v to list everything`),
+          );
+        }
+      }
+    }
+  }
+
+  console.log("");
+  for (const line of formatVerdict(groups)) console.log(line);
   console.log("");
 }
 
@@ -191,10 +447,10 @@ export function registerScanCommand(): void {
       "Scan sensitivity level (low, medium, high)",
       { default: "medium" },
     )
-    .option("-q, --quiet", "Show summary only, no findings detail", {
+    .option("-q, --quiet", "Show the summary only, without the list of findings", {
       default: false,
     })
-    .option("-v, --verbose", "Toggle expanded findings view", {
+    .option("-v, --verbose", "List every finding, with all the places each one appears", {
       default: false,
     })
     .action(
@@ -207,17 +463,19 @@ export function registerScanCommand(): void {
 
         console.log(
           colors.cyan(
-            `Scanning for secrets in ${targetDir} (${level} level)...`,
+            `Scanning ${targetDir} for secrets (${level} level)...`,
           ),
         );
-        console.log("");
 
         const result = await scanDirectory(targetDir, {
           level,
           verbose: options.verbose,
         });
 
-        displayScanReport(result, options.quiet, options.verbose);
+        await displayScanReport(result, {
+          quiet: options.quiet,
+          verbose: options.verbose,
+        });
 
         // Exit code 1 if findings, 0 if clean (D-10)
         if (result.findings.length > 0) {

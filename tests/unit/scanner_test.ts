@@ -1,6 +1,8 @@
-import { assertEquals, assertExists } from "@std/assert";
+import { assertEquals } from "@std/assert";
 import {
   createMatchPreview,
+  redactMatch,
+  redactValue,
   scanContent,
   scanDirectory,
   scanFileList,
@@ -217,4 +219,53 @@ Deno.test("scanDirectory", async (t) => {
       await Deno.remove(tempDir, { recursive: true });
     }
   });
+});
+
+Deno.test("redactMatch", async (t) => {
+  await t.step("keeps the bech32 prefix and reveals a small head and tail", () => {
+    assertEquals(
+      redactMatch("nsec-key", "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"),
+      "nsec1vl029m…fe5",
+    );
+  });
+
+  await t.step("keeps env variable names and redacts only the value", () => {
+    assertEquals(redactMatch("env-secret", "DB_PASSWORD=hunter2hunter2"), "DB_PASSWORD=hu…");
+    assertEquals(redactMatch("env-secret", "TOKEN: abc"), "TOKEN: …");
+  });
+
+  await t.step("never reveals the tail of a bunker URL", () => {
+    const redacted = redactMatch(
+      "bunker-url",
+      "bunker://3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d?relay=wss://r.example&secret=s3cr3t",
+    );
+    assertEquals(redacted, "bunker://3bf0c6…");
+  });
+
+  await t.step("reveals nothing for very short values", () => {
+    assertEquals(redactValue("abcd"), "…");
+  });
+
+  await t.step("never reveals more than a third of any value", () => {
+    for (let length = 1; length <= 200; length++) {
+      const value = "x".repeat(length);
+      const shown = redactValue(value).replace("…", "").length;
+      assertEquals(shown * 3 <= length, true, `length ${length} revealed ${shown}`);
+    }
+  });
+});
+
+Deno.test("scanContent groups identical values via fingerprint", () => {
+  const hex = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  const [a] = scanContent("a.html", hex, "medium");
+  const [b] = scanContent("b.html", hex, "medium");
+  const [c] = scanContent("c.html", hex.replace("e3", "f3"), "medium");
+  assertEquals(a.matchFingerprint, b.matchFingerprint);
+  assertEquals(a.matchFingerprint === c.matchFingerprint, false);
+  assertEquals(JSON.stringify(a).includes(hex), false);
+});
+
+Deno.test("scanContent widens env matches to the full variable name", () => {
+  const [finding] = scanContent("config.js", "SESSION_SECRET=s3cr3t-v4lue-0123456789", "medium");
+  assertEquals(finding.redactedMatch, "SESSION_SECRET=s3c…");
 });

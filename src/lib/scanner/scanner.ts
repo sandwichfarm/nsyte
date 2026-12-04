@@ -14,6 +14,89 @@ export function createMatchPreview(match: string): string {
   return match.slice(0, 4) + "...";
 }
 
+/** Prefixes that identify a secret's type but are not themselves secret. */
+const PUBLIC_PREFIXES = ["nbunksec1", "nsec1"];
+
+/**
+ * Reveal a small, length-scaled slice of a secret value.
+ * Short values reveal at most a character or two; values under 5 chars reveal nothing.
+ * Long values (32+) also reveal a short tail so distinct values can be told apart.
+ */
+export function redactValue(value: string, keepTail = true): string {
+  const length = value.length;
+  if (length < 5) return "…";
+  const head = Math.min(6, Math.floor(length / 6)) || 1;
+  const tail = keepTail && length >= 32 ? Math.min(4, Math.floor(length / 16)) : 0;
+  return value.slice(0, head) + "…" + (tail > 0 ? value.slice(-tail) : "");
+}
+
+/**
+ * Build a partially redacted, display-safe version of a pattern match.
+ * Keeps non-secret context (key names, bech32 prefixes, PEM headers) readable
+ * and redacts only the secret part.
+ */
+export function redactMatch(patternId: string, match: string): string {
+  switch (patternId) {
+    case "pem-private-key":
+      // The PEM header itself is not secret
+      return match;
+    case "bunker-url": {
+      // Never reveal the tail: the query string carries the secret
+      const body = match.slice("bunker://".length).split("?")[0];
+      return "bunker://" + redactValue(body, false);
+    }
+    case "env-secret": {
+      const assignment = match.match(/^(.*?[=:]\s*)(.*)$/);
+      if (assignment) return assignment[1] + redactValue(assignment[2], false);
+      return redactValue(match, false);
+    }
+  }
+  for (const prefix of PUBLIC_PREFIXES) {
+    if (match.startsWith(prefix)) return prefix + redactValue(match.slice(prefix.length));
+  }
+  return redactValue(match);
+}
+
+/**
+ * Fingerprint a match so identical values can be grouped across files.
+ * cyrb53 — a fast, non-cryptographic 53-bit hash. Never displayed or logged.
+ */
+export function fingerprintMatch(patternId: string, match: string): string {
+  const input = `${patternId}\0${match}`;
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/**
+ * Widen an env-style match to the full variable name for display and grouping,
+ * e.g. a `PASSWORD=…` match inside `DB_PASSWORD=…` becomes `DB_PASSWORD=…`.
+ */
+function displayMatch(patternId: string, line: string, match: RegExpExecArray): string {
+  if (patternId !== "env-secret") return match[0];
+  let start = match.index;
+  while (start > 0 && /[A-Za-z0-9_]/.test(line[start - 1])) start--;
+  return line.slice(start, match.index) + match[0];
+}
+
+/**
+ * Create the finding fields derived from a matched string.
+ */
+function matchFields(patternId: string, match: string) {
+  return {
+    matchPreview: createMatchPreview(match),
+    redactedMatch: redactMatch(patternId, match),
+    matchFingerprint: fingerprintMatch(patternId, match),
+  };
+}
+
 /**
  * Calculate Shannon entropy of a string.
  * Used for high-level scan to detect high-entropy strings.
@@ -61,6 +144,7 @@ export function scanContent(
         patternName: fp.name,
         severity: fp.severity,
         matchPreview: filename,
+        redactedMatch: filename,
       });
     }
   }
@@ -86,7 +170,7 @@ export function scanContent(
               patternId: pattern.id,
               patternName: pattern.name,
               severity: pattern.severity,
-              matchPreview: createMatchPreview(match[0]),
+              ...matchFields(pattern.id, match[0]),
             });
           }
         }
@@ -106,7 +190,7 @@ export function scanContent(
           patternId: pattern.id,
           patternName: pattern.name,
           severity: pattern.severity,
-          matchPreview: createMatchPreview(match[0]),
+          ...matchFields(pattern.id, displayMatch(pattern.id, line, match)),
         });
         // Prevent infinite loop on zero-length matches
         if (match[0].length === 0) regex.lastIndex++;

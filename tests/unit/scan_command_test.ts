@@ -1,166 +1,254 @@
 import { assertEquals } from "@std/assert";
-import { formatFindings, formatSummary } from "../../src/commands/scan.ts";
-import type { ScanFinding, ScanResult } from "../../src/lib/scanner/mod.ts";
+import {
+  displayScanReport,
+  formatFindings,
+  formatGroupLines,
+  formatSummary,
+  formatVerdict,
+  groupFindings,
+  MAX_VISIBLE_GROUPS,
+} from "../../src/commands/scan.ts";
+import { scanContent, type ScanFinding, type ScanResult } from "../../src/lib/scanner/mod.ts";
 
-Deno.test("formatSummary", async (t) => {
-  await t.step("shows correct counts for findings", () => {
-    const result: ScanResult = {
-      findings: [
-        {
-          filePath: "test.js",
-          line: 1,
-          patternId: "nsec-key",
-          patternName: "Nostr Private Key",
-          severity: "high",
-          matchPreview: "nsec...",
-        },
-        {
-          filePath: ".env",
-          line: 3,
-          patternId: "env-secret",
-          patternName: "Env Secret",
-          severity: "medium",
-          matchPreview: "PRIV...",
-        },
-      ],
-      filesScanned: 10,
-      filesSkipped: 3,
-      scanLevel: "medium",
-      duration: 42,
-    };
+// deno-lint-ignore no-control-regex
+const ANSI = /\x1b\[[0-9;]*m/g;
+const plain = (line: string) => line.replace(ANSI, "");
 
-    const lines = formatSummary(result);
-    const text = lines.join("\n");
+const HEX_A = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const HEX_B = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
 
-    // Check that key numbers appear in output
-    assertEquals(text.includes("10"), true); // filesScanned
-    assertEquals(text.includes("3"), true); // filesSkipped
-    assertEquals(text.includes("2"), true); // total findings
-    assertEquals(text.includes("medium"), true); // scan level
-    assertEquals(text.includes("42"), true); // duration
+function finding(overrides: Partial<ScanFinding>): ScanFinding {
+  return {
+    filePath: "index.html",
+    line: 1,
+    patternId: "hex-64",
+    patternName: "64-char Hex String (potential private key)",
+    severity: "medium",
+    matchPreview: "e3b0...",
+    ...overrides,
+  };
+}
+
+/** Findings produced by really scanning content, so fingerprints are realistic. */
+function scanFiles(files: Record<string, string>): ScanFinding[] {
+  return Object.entries(files).flatMap(([path, content]) => scanContent(path, content, "medium"));
+}
+
+function result(findings: ScanFinding[]): ScanResult {
+  return { findings, filesScanned: 280, filesSkipped: 0, scanLevel: "medium", duration: 19 };
+}
+
+Deno.test("groupFindings", async (t) => {
+  await t.step("collapses the same value across many files into one group", () => {
+    const files: Record<string, string> = {};
+    for (let i = 1; i <= 240; i++) files[`docs/page-${i}.html`] = `<a data-hash="${HEX_A}">`;
+    const groups = groupFindings(scanFiles(files));
+
+    assertEquals(groups.length, 1);
+    assertEquals(groups[0].fileCount, 240);
+    assertEquals(groups[0].value, "e3b0c4…b855");
   });
 
-  await t.step("shows zero findings for clean scan", () => {
-    const result: ScanResult = {
-      findings: [],
-      filesScanned: 25,
-      filesSkipped: 5,
-      scanLevel: "medium",
-      duration: 10,
+  await t.step("keeps different values of the same pattern apart", () => {
+    const groups = groupFindings(scanFiles({ "a.js": `"${HEX_A}"`, "b.js": `"${HEX_B}"` }));
+    assertEquals(groups.length, 2);
+  });
+
+  await t.step("keeps distinct env values apart even when their 4-char previews match", () => {
+    const groups = groupFindings(
+      scanFiles({
+        "config.js": "API_KEY=first-value-1\nAPI_KEY=other-value-2",
+      }),
+    );
+    assertEquals(groups.length, 2);
+  });
+
+  await t.step("groups filename findings by pattern, not by file", () => {
+    const groups = groupFindings([
+      finding({ filePath: "certs/a.pem", line: 0, patternId: "pem-file", matchPreview: "a.pem" }),
+      finding({ filePath: "certs/b.pem", line: 0, patternId: "pem-file", matchPreview: "b.pem" }),
+      finding({ filePath: "certs/c.key", line: 0, patternId: "pem-file", matchPreview: "c.key" }),
+    ]);
+    assertEquals(groups.length, 1);
+    assertEquals(groups[0].kind, "file");
+    assertEquals(groups[0].value, "*.pem, *.key");
+    assertEquals(groups[0].fileCount, 3);
+  });
+
+  await t.step("orders high severity first and widely repeated values last", () => {
+    const files: Record<string, string> = {
+      "notes.txt": "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5",
+      "one.js": `"${HEX_B}"`,
     };
+    for (let i = 1; i <= 5; i++) files[`page-${i}.html`] = `"${HEX_A}"`;
+    const groups = groupFindings(scanFiles(files));
+    assertEquals(groups.map((g) => [g.severity, g.fileCount]), [
+      ["high", 1],
+      ["medium", 1],
+      ["medium", 5],
+    ]);
+  });
+});
 
-    const lines = formatSummary(result);
-    const text = lines.join("\n");
+Deno.test("formatGroupLines", async (t) => {
+  const files: Record<string, string> = {
+    ".env": "API_KEY=demo_4f8a1c92be7d3e05\nDB_PASSWORD=hunter2hunter2",
+    "notes.txt": "nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5",
+    "config/signer.txt": `bunker://${HEX_B}?relay=wss://relay.example.com&secret=a1b2c3d4`,
+  };
+  for (let i = 1; i <= 240; i++) {
+    files[`some/deeply/nested/directory/structure/page-${i}.html`] = `"${HEX_A}"`;
+  }
+  const groups = groupFindings(scanFiles(files));
 
-    assertEquals(text.includes("25"), true);
-    assertEquals(text.includes("0"), true);
+  for (const width of [60, 80, 120, 200]) {
+    await t.step(`renders exactly one line per group within ${width} columns`, () => {
+      const lines = formatGroupLines(groups, width);
+      assertEquals(lines.length, groups.length);
+      for (const line of lines) {
+        assertEquals(line.includes("\n"), false);
+        assertEquals(plain(line).length <= width, true, `${plain(line).length} > ${width}`);
+      }
+    });
+  }
+
+  await t.step("shows partially redacted values, never the full secret", () => {
+    const text = formatGroupLines(groups, 200).map(plain).join("\n");
+    assertEquals(text.includes("nsec1vl029m…fe5"), true);
+    assertEquals(text.includes("API_KEY=dem…"), true);
+    assertEquals(text.includes("DB_PASSWORD=hu…"), true);
+    assertEquals(text.includes("bunker://9f86d0…"), true);
+    assertEquals(text.includes("hunter2hunter2"), false);
+    assertEquals(text.includes("a1b2c3d4"), false);
+    assertEquals(text.includes(HEX_A), false);
+  });
+
+  await t.step("summarises repeated locations", () => {
+    const hexLine = plain(
+      formatGroupLines(groups, 200).find((line) => line.includes("+239 more"))!,
+    );
+    assertEquals(hexLine.includes("240 files"), true);
+    assertEquals(hexLine.includes("page-1.html:1 +239 more"), true);
   });
 });
 
 Deno.test("formatFindings", async (t) => {
-  await t.step("collapses findings into totals and affected-file counts by severity", () => {
-    const findings: ScanFinding[] = [
-      {
-        filePath: ".env",
-        line: 1,
-        patternId: "env-secret",
-        patternName: "Env Secret",
-        severity: "medium",
-        matchPreview: "PRIV...",
-      },
-      {
-        filePath: "test.js",
-        line: 5,
-        patternId: "nsec-key",
-        patternName: "Nostr Private Key",
-        severity: "high",
-        matchPreview: "nsec...",
-      },
-      {
-        filePath: ".env",
-        line: 2,
-        patternId: "env-secret",
-        patternName: "Env Secret",
-        severity: "medium",
-        matchPreview: "TOKEN...",
-      },
-      {
-        filePath: "src/config.js",
-        line: 10,
-        patternId: "env-secret",
-        patternName: "Env Secret",
-        severity: "medium",
-        matchPreview: "API_...",
-      },
-    ];
+  const files: Record<string, string> = {};
+  for (let i = 1; i <= 30; i++) files[`assets/chunk-${i}.js`] = `"${HEX_B}"`;
+  const findings = scanFiles(files);
 
-    const lines = formatFindings(findings);
-    const text = lines.join("\n");
-
-    assertEquals(lines.length, 2);
-    assertEquals(lines[0].includes("HIGH"), true);
-    assertEquals(lines[0].includes("1 finding across 1 file"), true);
-    assertEquals(lines[1].includes("MEDIUM"), true);
-    assertEquals(lines[1].includes("3 findings across 2 files"), true);
-    assertEquals(text.includes(".env"), false);
-    assertEquals(text.includes("test.js"), false);
-    assertEquals(text.includes("nsec..."), false);
+  await t.step("default view is one line per group", () => {
+    assertEquals(formatFindings(findings).length, 1);
   });
 
-  await t.step("expanded view groups details without gaps and sorts by severity", () => {
-    const findings: ScanFinding[] = [
-      {
-        filePath: "src/config.js",
-        line: 20,
-        patternId: "env-secret",
-        patternName: "Env Secret",
-        severity: "medium",
-        matchPreview: "TOKEN...",
-      },
-      {
-        filePath: "src/config.js",
-        line: 14,
-        patternId: "nsec-key",
-        patternName: "Nostr Private Key",
-        severity: "high",
-        matchPreview: "nsec...",
-      },
-    ];
-
-    const lines = formatFindings(findings, true);
-    const text = lines.join("\n");
-
-    assertEquals(lines.length, 3);
-    assertEquals(lines.includes(""), false);
-    assertEquals(lines[0].includes("src/config.js"), true);
-    assertEquals(lines[1].includes("line 14"), true);
-    assertEquals(lines[1].includes("HIGH"), true);
-    assertEquals(lines[2].includes("line 20"), true);
-    assertEquals(text.includes("nsec..."), true);
-  });
-
-  await t.step("handles filename-only findings (line 0)", () => {
-    const findings: ScanFinding[] = [
-      {
-        filePath: ".env",
-        line: 0,
-        patternId: "dotenv-file",
-        patternName: "Environment File",
-        severity: "medium",
-        matchPreview: ".env",
-      },
-    ];
-
-    const lines = formatFindings(findings, true);
-    const text = lines.join("\n");
-
-    // Line 0 means filename match — should identify it as a file finding.
-    assertEquals(text.includes(".env"), true);
-    assertEquals(text.includes("- file |"), true);
+  await t.step("verbose view lists locations under each group, capped", () => {
+    const lines = formatFindings(findings, { verbose: true, width: 120 }).map(plain);
+    assertEquals(lines.length, 1 + 20 + 1);
+    assertEquals(lines[1].trim(), "assets/chunk-1.js:1");
+    assertEquals(lines[21].trim(), "… 10 more");
   });
 
   await t.step("returns empty array for no findings", () => {
-    const lines = formatFindings([]);
-    assertEquals(lines.length, 0);
+    assertEquals(formatFindings([]).length, 0);
+  });
+});
+
+Deno.test("formatSummary", async (t) => {
+  await t.step("headline counts distinct items, not occurrences", () => {
+    const findings = [
+      finding({ filePath: "a.html", matchFingerprint: "x" }),
+      finding({ filePath: "b.html", matchFingerprint: "x" }),
+      finding({ filePath: "c.html", matchFingerprint: "x" }),
+    ];
+    const text = plain(formatSummary({ ...result(findings), filesSkipped: 3 }).join("\n"));
+    assertEquals(text.includes("1 thing to review"), true);
+    assertEquals(text.includes("280 files scanned (3 binary skipped)"), true);
+    assertEquals(text.includes("medium level"), true);
+    assertEquals(text.includes("19ms"), true);
+  });
+
+  await t.step("clean scan", () => {
+    const text = plain(formatSummary(result([])).join("\n"));
+    assertEquals(text.includes("No secrets found"), true);
+  });
+});
+
+Deno.test("formatVerdict", async (t) => {
+  await t.step("explains each kind of group in plain language", () => {
+    const groups = groupFindings([
+      finding({ patternId: "nsec-key", severity: "high", matchFingerprint: "1" }),
+      finding({ filePath: "a.html", matchFingerprint: "2" }),
+      finding({ filePath: ".env", line: 0, patternId: "dotenv-file", matchPreview: ".env" }),
+    ]);
+    const text = formatVerdict(groups).map(plain).join("\n");
+    assertEquals(text.includes("1 looks like a real secret — remove it"), true);
+    assertEquals(text.includes("1 may be a secret — 64-char hex is usually a hash"), true);
+    assertEquals(text.includes("1 file has a sensitive name"), true);
+  });
+});
+
+Deno.test("displayScanReport", async (t) => {
+  async function capture(fn: () => Promise<void>): Promise<string[]> {
+    const original = console.log;
+    const lines: string[] = [];
+    console.log = (...args: unknown[]) => lines.push(plain(args.join(" ")));
+    try {
+      await fn();
+    } finally {
+      console.log = original;
+    }
+    return lines;
+  }
+
+  const many = Array.from(
+    { length: 14 },
+    (_, i) => finding({ filePath: `f${i}.js`, matchFingerprint: `v${i}` }),
+  );
+
+  await t.step("caps the list and prints a non-blocking hint when not interactive", async () => {
+    const lines = await capture(() =>
+      displayScanReport(result(many), { interactive: false, width: 100 })
+    );
+    const rows = lines.filter((line) => line.startsWith("  MED"));
+    assertEquals(rows.length, MAX_VISIBLE_GROUPS);
+    assertEquals(lines.some((line) => line.includes("4 more — run with -v")), true);
+  });
+
+  await t.step("never hides high-severity groups", async () => {
+    const highs = Array.from({ length: 12 }, (_, i) =>
+      finding({
+        filePath: `k${i}.txt`,
+        patternId: "nsec-key",
+        severity: "high",
+        matchFingerprint: `h${i}`,
+      }));
+    const lines = await capture(() =>
+      displayScanReport(result([...highs, ...many]), { interactive: false, width: 100 })
+    );
+    assertEquals(lines.filter((line) => line.startsWith("  HIGH")).length, 12);
+  });
+
+  await t.step("does not collapse when only one group would be hidden", async () => {
+    const lines = await capture(() =>
+      displayScanReport(result(many.slice(0, 11)), { interactive: false, width: 100 })
+    );
+    assertEquals(lines.filter((line) => line.startsWith("  MED")).length, 11);
+    assertEquals(lines.some((line) => line.includes("more —")), false);
+  });
+
+  await t.step("verbose shows every group", async () => {
+    const lines = await capture(() =>
+      displayScanReport(result(many), { verbose: true, interactive: false, width: 100 })
+    );
+    assertEquals(lines.filter((line) => line.startsWith("  MED")).length, 14);
+  });
+
+  await t.step("quiet shows summary and verdict only", async () => {
+    const lines = await capture(() =>
+      displayScanReport(result(many), { quiet: true, interactive: false, width: 100 })
+    );
+    assertEquals(lines.some((line) => line.startsWith("  MED ")), false);
+    assertEquals(lines.some((line) => line.includes("14 things to review")), true);
+    assertEquals(lines.some((line) => line.includes("14 may be secrets")), true);
   });
 });

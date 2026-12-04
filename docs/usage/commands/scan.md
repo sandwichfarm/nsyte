@@ -5,11 +5,12 @@ description: Scan a directory for secrets before deploying
 
 # scan
 
-Scan a local directory for accidentally committed secrets (API keys, tokens, private keys, and
-similar credentials) before publishing it. This is the same secrets pre-check that
-[`nsyte deploy`](deploy.md) runs by default; running `scan` explicitly is useful in CI or as a
-standalone audit. The command exits with status `1` when at least one finding is reported and `0`
-when the directory is clean.
+Scan a local directory for accidentally committed secrets (API keys, tokens,
+private keys, and similar credentials) before publishing it. This is the same
+secrets pre-check that [`nsyte deploy`](deploy.md) runs by default; running
+`scan` explicitly is useful in CI or as a standalone audit. The command exits
+with status `1` when at least one finding is reported and `0` when the directory
+is clean.
 
 ## Usage
 
@@ -23,10 +24,24 @@ nsyte scan [folder] [options]
 
 ## Options
 
-- `--scan-level <level>` — Scan sensitivity level: `low`, `medium`, or `high` (default: `medium`).
-  Unknown values fall back to `medium`.
-- `-q, --quiet` — Show summary only, no findings detail (default: `false`)
-- `-v, --verbose` — Show verbose output with extra context (default: `false`)
+- `--scan-level <level>` — Scan sensitivity level: `low`, `medium`, or `high`
+  (default: `medium`). Unknown values fall back to `medium`.
+- `-q, --quiet` — Show the summary only, without the list of findings (default:
+  `false`)
+- `-v, --verbose` — List every finding, with all the places each one appears
+  (default: `false`)
+
+## Output
+
+Findings are grouped: the same value found in many files (for example a hash
+embedded in every page) is reported once, on a single line, with a file count
+and the first location. Each line shows a partially redacted copy of the value
+(such as `API_KEY=dem…` or `e3b0c4…b855`) so you can tell what matched without
+the full secret being printed.
+
+At most 10 groups are listed, with high-severity groups always shown. In an
+interactive terminal, press `e` to show the rest; elsewhere, rerun with
+`--verbose` to list everything.
 
 ## Examples
 
@@ -42,7 +57,7 @@ Scan a specific build directory at high sensitivity, summary only (CI-friendly):
 nsyte scan dist --scan-level high --quiet
 ```
 
-Scan with extra context for each finding:
+List every finding and every file it appears in:
 
 ```bash
 nsyte scan ./public --verbose
@@ -50,7 +65,7 @@ nsyte scan ./public --verbose
 
 ## See Also
 
-- [`nsyte deploy`](deploy.md) — Deploy a directory; `scan` runs as a pre-check by default. Pass
-  `--skip-secrets-scan` to disable.
+- [`nsyte deploy`](deploy.md) — Deploy a directory; `scan` runs as a pre-check
+  by default. Pass `--skip-secrets-scan` to disable.
 
 Inherits global options. See [global options](_global-options.md).
