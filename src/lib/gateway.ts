@@ -1,6 +1,6 @@
 import { colors } from "@cliffy/ansi/colors";
 import { decompress as brotliDecompress } from "@nick/brotli";
-import { hexToBytes } from "@noble/hashes/utils";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { ensureDir } from "@std/fs";
 import { contentType } from "@std/media-types";
 import { extname, join } from "@std/path";
