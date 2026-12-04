@@ -14,7 +14,6 @@ let
     denoDepsHash = "sha256-caJWOUsX5UOaGs2DkzniiiVs/1ac+1CoXPFdUy7Cz/k=";
 
     runFlags = [
-      "--vendor=true"
       "--allow-run"
       "--allow-read"
       "--allow-write"
