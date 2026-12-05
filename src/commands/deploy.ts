@@ -68,7 +68,7 @@ import nsyte from "./root.ts";
 
 import { collectDeployEvents, handleDryRunOutput } from "../lib/dry-run/mod.ts";
 import { scanFileList, type ScanLevel } from "../lib/scanner/mod.ts";
-import { displayScanReport, groupFindings } from "./scan.ts";
+import { displayScanReport } from "./scan.ts";
 
 // LOGGER
 const log = createLogger("deploy");
@@ -501,13 +501,12 @@ export async function deployCommand(
 
       if (scanResult.findings.length > 0) {
         statusDisplay.clear();
-        await displayScanReport(scanResult, {
+        const groups = await displayScanReport(scanResult, {
           verbose: options.verbose,
           interactive: !options.nonInteractive,
           context: "deploy",
         });
 
-        const groups = groupFindings(scanResult.findings);
         const likelySecrets = groups.filter((group) =>
           group.kind === "value" && group.severity === "high"
         ).length;

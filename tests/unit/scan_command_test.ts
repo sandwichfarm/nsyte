@@ -1,4 +1,6 @@
 import { assertEquals } from "@std/assert";
+import { join } from "@std/path";
+import { stub } from "@std/testing/mock";
 import {
   displayScanReport,
   formatFindings,
@@ -54,6 +56,43 @@ Deno.test("groupFindings", async (t) => {
     assertEquals(groups.length, 2);
   });
 
+  await t.step(
+    "deduplicates locations and files separately and sorts locations naturally",
+    () => {
+      const groups = groupFindings([
+        finding({ filePath: "page-10.html", line: 2 }),
+        finding({ filePath: "page-2.html", line: 10 }),
+        finding({ filePath: "page-2.html", line: 2 }),
+        finding({ filePath: "page-2.html", line: 2 }),
+      ]);
+
+      assertEquals(groups[0].fileCount, 2);
+      assertEquals(groups[0].locations, [
+        "page-2.html:2",
+        "page-2.html:10",
+        "page-10.html:2",
+      ]);
+    },
+  );
+
+  await t.step(
+    "keeps identical PEM headers in separate groups by location",
+    () => {
+      const header = "-----BEGIN RSA PRIVATE KEY-----";
+      const groups = groupFindings(
+        scanFiles({
+          "first.txt": `${header}\n${header}`,
+          "second.txt": header,
+        }),
+      );
+      assertEquals(groups.map((group) => group.locations), [
+        ["first.txt:1"],
+        ["first.txt:2"],
+        ["second.txt:1"],
+      ]);
+    },
+  );
+
   await t.step("keeps distinct env values apart even when their 4-char previews match", () => {
     const groups = groupFindings(
       scanFiles({
@@ -65,9 +104,9 @@ Deno.test("groupFindings", async (t) => {
 
   await t.step("groups filename findings by pattern, not by file", () => {
     const groups = groupFindings([
-      finding({ filePath: "certs/a.pem", line: 0, patternId: "pem-file", matchPreview: "a.pem" }),
-      finding({ filePath: "certs/b.pem", line: 0, patternId: "pem-file", matchPreview: "b.pem" }),
-      finding({ filePath: "certs/c.key", line: 0, patternId: "pem-file", matchPreview: "c.key" }),
+      finding({ filePath: join("certs", "a.pem"), line: 0, patternId: "pem-file" }),
+      finding({ filePath: join("certs", "b.pem"), line: 0, patternId: "pem-file" }),
+      finding({ filePath: join("certs", "c.key"), line: 0, patternId: "pem-file" }),
     ]);
     assertEquals(groups.length, 1);
     assertEquals(groups[0].kind, "file");
@@ -190,7 +229,7 @@ Deno.test("formatVerdict", async (t) => {
 });
 
 Deno.test("displayScanReport", async (t) => {
-  async function capture(fn: () => Promise<void>): Promise<string[]> {
+  async function capture(fn: () => Promise<unknown>): Promise<string[]> {
     const original = console.log;
     const lines: string[] = [];
     console.log = (...args: unknown[]) => lines.push(plain(args.join(" ")));
@@ -229,6 +268,47 @@ Deno.test("displayScanReport", async (t) => {
     );
     assertEquals(lines.filter((line) => line.startsWith("  HIGH")).length, 12);
   });
+
+  await t.step(
+    "keeps sensitive filenames and unreadable files outside the cap",
+    async () => {
+      const files = scanFiles({
+        ".env": "",
+        "certs/key.pem": "",
+        "credentials.json": "",
+      });
+      const unreadable = finding({
+        filePath: "private.txt",
+        line: 0,
+        patternId: "unreadable-file",
+      });
+      const lines = await capture(() =>
+        displayScanReport(result([...many, ...files, unreadable]), {
+          interactive: false,
+          width: 100,
+        })
+      );
+      assertEquals(
+        lines.filter((line) => line.startsWith("  MED")).length,
+        MAX_VISIBLE_GROUPS,
+      );
+      assertEquals(lines.filter((line) => line.startsWith("  FILE")).length, 4);
+      assertEquals(
+        lines.some((line) => line.includes("4 more — run with -v")),
+        true,
+      );
+    },
+  );
+
+  await t.step(
+    "uses the default report width when a terminal reports zero columns",
+    async () => {
+      using _terminal = stub(Deno.stdout, "isTerminal", () => true);
+      using _size = stub(Deno, "consoleSize", () => ({ columns: 0, rows: 0 }));
+      const lines = await capture(() => displayScanReport(result(many), { interactive: false }));
+      assertEquals(lines.some((line) => line.endsWith("f0.js:1")), true);
+    },
+  );
 
   await t.step("does not collapse when only one group would be hidden", async () => {
     const lines = await capture(() =>

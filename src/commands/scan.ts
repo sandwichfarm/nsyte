@@ -1,5 +1,5 @@
 import { colors } from "@cliffy/ansi/colors";
-import { extname, normalize } from "@std/path";
+import { basename, extname, normalize } from "@std/path";
 import nsyte from "./root.ts";
 import { getDisplayManager } from "../lib/display-mode.ts";
 import {
@@ -9,13 +9,13 @@ import {
   type ScanResult,
 } from "../lib/scanner/mod.ts";
 
-/** Maximum number of grouped findings shown before the list is collapsed. */
+/** Number of value groups shown by default, before accounting for high severity. */
 export const MAX_VISIBLE_GROUPS = 10;
 
 /** Maximum number of locations listed under a group in verbose mode. */
 const MAX_VERBOSE_LOCATIONS = 20;
 
-/** Fallback width when stdout is not a terminal. */
+/** Fallback width when the terminal width is unavailable. */
 const DEFAULT_WIDTH = 80;
 
 /** Whether a group describes a secret-looking value or a file that was flagged by name. */
@@ -33,7 +33,7 @@ export interface FindingGroup {
   label: string;
   /** Partially redacted value, or the flagged filename(s) */
   value: string;
-  /** Unique `file:line` (or `file`) locations, in scan order */
+  /** Unique `file:line` (or `file`) locations, in natural order */
   locations: string[];
   /** Number of distinct files the group appears in */
   fileCount: number;
@@ -61,6 +61,7 @@ const SEVERITY_RANK: Record<ScanFinding["severity"], number> = {
 };
 
 const KIND_RANK: Record<GroupKind, number> = { value: 0, file: 1, unreadable: 2 };
+const locationOrder = new Intl.Collator("en", { numeric: true });
 
 function groupKind(finding: ScanFinding): GroupKind {
   if (finding.patternId === "unreadable-file") return "unreadable";
@@ -75,8 +76,8 @@ function plural(count: number, singular: string, pluralForm = `${singular}s`): s
  * Describe the files in a filename-only group: the shared filename,
  * or the distinct extensions when the names differ (e.g. `*.pem, *.key`).
  */
-function describeFiles(filePaths: string[]): string {
-  const names = [...new Set(filePaths.map((path) => path.split("/").pop() ?? path))];
+function describeFiles(filePaths: Set<string>): string {
+  const names = [...new Set(Array.from(filePaths, (path) => basename(path)))];
   if (names.length === 1) return names[0];
   const extensions = [...new Set(names.map((name) => extname(name)).filter(Boolean))];
   if (extensions.length > 0 && extensions.length < names.length) {
@@ -88,7 +89,8 @@ function describeFiles(filePaths: string[]): string {
 /**
  * Group findings so that the same value found in many files is reported once.
  *
- * - Value findings group by pattern + fingerprint of the full match.
+ * - Value findings group by pattern + fingerprint.
+ * - PEM headers group by location because a header cannot identify a key.
  * - Filename findings (line 0) group by pattern.
  *
  * Groups are ordered so the most likely real secrets come first: by kind
@@ -97,7 +99,15 @@ function describeFiles(filePaths: string[]): string {
  * hash or public id, so it sorts last).
  */
 export function groupFindings(findings: ScanFinding[]): FindingGroup[] {
-  const groups = new Map<string, { group: FindingGroup; files: string[]; order: number }>();
+  const groups = new Map<
+    string,
+    {
+      group: FindingGroup;
+      files: Set<string>;
+      locations: Set<string>;
+      order: number;
+    }
+  >();
 
   findings.forEach((finding, index) => {
     const kind = groupKind(finding);
@@ -119,20 +129,21 @@ export function groupFindings(findings: ScanFinding[]): FindingGroup[] {
           locations: [],
           fileCount: 0,
         },
-        files: [],
+        files: new Set(),
+        locations: new Set(),
         order: index,
       };
       groups.set(key, entry);
     }
     const location = finding.line > 0 ? `${finding.filePath}:${finding.line}` : finding.filePath;
-    if (!entry.group.locations.includes(location)) entry.group.locations.push(location);
-    if (!entry.files.includes(finding.filePath)) entry.files.push(finding.filePath);
+    entry.locations.add(location);
+    entry.files.add(finding.filePath);
   });
 
   return [...groups.values()]
-    .map(({ group, files, order }) => {
-      group.fileCount = files.length;
-      group.locations.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    .map(({ group, files, locations, order }) => {
+      group.fileCount = files.size;
+      group.locations = [...locations].sort(locationOrder.compare);
       if (group.kind === "file") group.value = describeFiles(files);
       if (group.kind === "unreadable") group.value = "could not be read";
       return { group, order };
@@ -231,10 +242,18 @@ export function formatFindings(
   findings: ScanFinding[],
   options: { verbose?: boolean; width?: number } = {},
 ): string[] {
-  const width = options.width ?? DEFAULT_WIDTH;
-  const groups = groupFindings(findings);
+  return formatFindingGroups(groupFindings(findings), options);
+}
+
+function formatFindingGroups(
+  groups: FindingGroup[],
+  { verbose = false, width = DEFAULT_WIDTH }: {
+    verbose?: boolean;
+    width?: number;
+  },
+): string[] {
   const rows = formatGroupLines(groups, width);
-  if (!options.verbose) return rows;
+  if (!verbose) return rows;
 
   return groups.flatMap((group, index) => {
     if (group.locations.length < 2) return [rows[index]];
@@ -251,8 +270,10 @@ export function formatFindings(
 /**
  * One-line scan header: what needs review, plus scan statistics.
  */
-export function formatSummary(result: ScanResult): string[] {
-  const groupCount = groupFindings(result.findings).length;
+export function formatSummary(
+  result: ScanResult,
+  groupCount = groupFindings(result.findings).length,
+): string[] {
   const skipped = result.filesSkipped > 0 ? ` (${result.filesSkipped} binary skipped)` : "";
   const stats = colors.dim(
     ` · ${
@@ -325,10 +346,13 @@ export function formatVerdict(
   return lines;
 }
 
-/** Terminal width, or a fixed fallback when output is not a terminal. */
+/** Terminal width, or a fixed fallback if the width is unavailable. */
 function getOutputWidth(): number {
   try {
-    if (Deno.stdout.isTerminal()) return Deno.consoleSize().columns;
+    if (Deno.stdout.isTerminal()) {
+      const { columns } = Deno.consoleSize();
+      if (columns > 0) return columns;
+    }
   } catch {
     // Fall through to the default width
   }
@@ -392,49 +416,57 @@ export interface ScanReportOptions {
 }
 
 /**
- * Display the full scan report: header, grouped findings and verdict.
+ * Display the scan report and return its groups for callers that need the counts.
  *
- * At most {@link MAX_VISIBLE_GROUPS} groups are shown unless verbose; high-severity
- * groups are never hidden. On a TTY the user can press `e` to reveal the rest;
- * elsewhere a hint to rerun with `-v` is printed and nothing blocks.
+ * High-severity, filename and unreadable-file groups are always shown in the
+ * default list. An interactive terminal waits for one key when other groups
+ * are hidden. In other modes the report prints a hint to rerun with `-v`.
  */
 export async function displayScanReport(
   result: ScanResult,
   options: ScanReportOptions = {},
-): Promise<void> {
+): Promise<FindingGroup[]> {
   const { quiet = false, verbose = false, interactive = true } = options;
   const width = options.width ?? getOutputWidth();
   const groups = groupFindings(result.findings);
 
   console.log("");
-  for (const line of formatSummary(result)) console.log(line);
+  for (const line of formatSummary(result, groups.length)) console.log(line);
 
   if (groups.length === 0) {
     console.log("");
-    return;
+    return groups;
   }
 
   if (!quiet) {
     console.log("");
     if (verbose) {
-      for (const line of formatFindings(result.findings, { verbose: true, width })) {
+      for (
+        const line of formatFindingGroups(groups, { verbose: true, width })
+      ) {
         console.log(line);
       }
     } else {
       const rows = formatGroupLines(groups, width);
-      const highCount = groups.filter((g) => g.kind === "value" && g.severity === "high").length;
+      const values = groups.filter((group) => group.kind === "value");
+      const highCount = values.filter((group) => group.severity === "high").length;
       let visible = Math.max(MAX_VISIBLE_GROUPS, highCount);
       // Hiding a single row saves nothing; just show it.
-      if (rows.length - visible <= 1) visible = rows.length;
+      if (values.length - visible <= 1) visible = values.length;
 
       for (const line of rows.slice(0, visible)) console.log(line);
-      const hidden = rows.slice(visible);
+      for (const line of rows.slice(values.length)) console.log(line);
+      const hidden = rows.slice(visible, values.length);
       if (hidden.length > 0) {
-        if (interactive && canReadKeypress() && await promptExpand(hidden.length)) {
+        if (
+          interactive && canReadKeypress() && await promptExpand(hidden.length)
+        ) {
           for (const line of hidden) console.log(line);
         } else {
           console.log(
-            colors.dim(`  … ${hidden.length} more — run with -v to list everything`),
+            colors.dim(
+              `  … ${hidden.length} more — run with -v to list everything`,
+            ),
           );
         }
       }
@@ -444,6 +476,7 @@ export async function displayScanReport(
   console.log("");
   for (const line of formatVerdict(groups, options.context)) console.log(line);
   console.log("");
+  return groups;
 }
 
 /**

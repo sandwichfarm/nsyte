@@ -1,7 +1,12 @@
 import { basename } from "@std/path";
 import { expandGlob } from "@std/fs/expand-glob";
 import { normalize, relative } from "@std/path";
-import { getPatternsForLevel, getSuspiciousFilenamesForLevel } from "./patterns.ts";
+import {
+  BUNKER_URL_PATTERN,
+  getPatternsForLevel,
+  getSuspiciousFilenamesForLevel,
+  SECRET_ASSIGNMENT_PATTERN,
+} from "./patterns.ts";
 import { shouldSkipFile } from "./filter.ts";
 import type { ScanFileEntry, ScanFinding, ScanLevel, ScanOptions, ScanResult } from "./types.ts";
 
@@ -30,6 +35,15 @@ export function redactValue(value: string, keepTail = true): string {
   return value.slice(0, head) + "…" + (tail > 0 ? value.slice(-tail) : "");
 }
 
+function redactAssignment(assignment: Record<string, string>): string {
+  const { prefix, quote, openingQuote, quotedValue, unquotedValue } = assignment;
+  return prefix + (quote ?? openingQuote) + redactValue(quotedValue ?? unquotedValue, false);
+}
+
+function bunkerAddress(url: string): string {
+  return url.split(/[?#]/, 1)[0];
+}
+
 /**
  * Build a partially redacted, display-safe version of a pattern match.
  * Keeps non-secret context (key names, bech32 prefixes, PEM headers) readable
@@ -42,17 +56,12 @@ export function redactMatch(patternId: string, match: string): string {
       return match;
     case "bunker-url": {
       // Never reveal the tail: the query string carries the secret
-      const body = match.slice("bunker://".length).split("?")[0];
+      const body = bunkerAddress(match).slice("bunker://".length);
       return "bunker://" + redactValue(body, false);
     }
     case "env-secret": {
-      // Keep the key and any opening quote; redact only the value itself, which
-      // ends at the first quote or delimiter. Scaling the reveal to the whole
-      // regex span (e.g. `"hunter2",user:"bob"`) would expose short secrets.
-      const assignment = match.match(/^(.*?[=:]\s*["'`]?)(.*)$/);
-      if (!assignment) return redactValue(match, false);
-      const value = assignment[2].split(/["'`,;#&)}\]<>\s]/)[0];
-      return assignment[1] + redactValue(value, false);
+      const assignment = SECRET_ASSIGNMENT_PATTERN.exec(match)?.groups;
+      return assignment ? redactAssignment(assignment) : redactValue(match, false);
     }
   }
   for (const prefix of PUBLIC_PREFIXES) {
@@ -80,24 +89,18 @@ export function fingerprintMatch(patternId: string, match: string): string {
 }
 
 /**
- * Widen an env-style match to the full variable name for display and grouping,
- * e.g. a `PASSWORD=…` match inside `DB_PASSWORD=…` becomes `DB_PASSWORD=…`.
- */
-function displayMatch(patternId: string, line: string, match: RegExpExecArray): string {
-  if (patternId !== "env-secret") return match[0];
-  let start = match.index;
-  while (start > 0 && /[A-Za-z0-9_]/.test(line[start - 1])) start--;
-  return line.slice(start, match.index) + match[0];
-}
-
-/**
  * Create the finding fields derived from a matched string.
  */
-function matchFields(patternId: string, match: string) {
+function matchFields(patternId: string, match: RegExpExecArray) {
+  const text = match[0];
+  const assignment = patternId === "env-secret" ? match.groups : undefined;
+  const identity = assignment
+    ? `${assignment.key}\0${assignment.quotedValue ?? assignment.unquotedValue}`
+    : text;
   return {
-    matchPreview: createMatchPreview(match),
-    redactedMatch: redactMatch(patternId, match),
-    matchFingerprint: fingerprintMatch(patternId, match),
+    matchPreview: createMatchPreview(text),
+    redactedMatch: assignment ? redactAssignment(assignment) : redactMatch(patternId, text),
+    matchFingerprint: fingerprintMatch(patternId, identity),
   };
 }
 
@@ -134,7 +137,14 @@ export function scanContent(
   level: ScanLevel = "medium",
 ): ScanFinding[] {
   const findings: ScanFinding[] = [];
-  const patterns = getPatternsForLevel(level);
+  const patterns = getPatternsForLevel(level).map((pattern) => ({
+    ...pattern,
+    regex: new RegExp(
+      pattern.regex.source,
+      pattern.regex.global ? pattern.regex.flags : pattern.regex.flags + "g",
+    ),
+  }));
+  const bunkerUrls = new RegExp(BUNKER_URL_PATTERN.source, "g");
   const filenamePatterns = getSuspiciousFilenamesForLevel(level);
 
   // Check suspicious filenames
@@ -157,44 +167,37 @@ export function scanContent(
   const lines = content.split("\n");
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
+    // URL findings already cover their credentials. Other patterns could
+    // otherwise reveal pieces of the query string in their own previews.
+    const text = line.replace(bunkerUrls, bunkerAddress);
+    const assignments: Array<{ start: number; end: number }> = [];
 
-    for (const pattern of patterns) {
-      // For high-entropy pattern, use Shannon entropy check instead of just regex
-      if (pattern.id === "high-entropy") {
-        // Find all long strings on this line
-        const longStringRegex = /[A-Za-z0-9+/=_-]{40,}/g;
-        let match;
-        while ((match = longStringRegex.exec(line)) !== null) {
-          const entropy = shannonEntropy(match[0]);
-          // Threshold: > 4.5 bits/char indicates likely random/secret data
-          if (entropy > 4.5) {
-            findings.push({
-              filePath,
-              line: i + 1,
-              patternId: pattern.id,
-              patternName: pattern.name,
-              severity: pattern.severity,
-              ...matchFields(pattern.id, match[0]),
-            });
-          }
-        }
-        continue;
-      }
-
-      // Standard regex pattern matching — loop to catch all matches per line
-      const regex = new RegExp(
-        pattern.regex.source,
-        pattern.regex.flags.includes("g") ? pattern.regex.flags : pattern.regex.flags + "g",
-      );
+    for (const { id, name, severity, regex } of patterns) {
+      const input = id === "bunker-url" ? line : text;
+      let nextAssignment = 0;
       let match: RegExpExecArray | null;
-      while ((match = regex.exec(line)) !== null) {
+      while ((match = regex.exec(input)) !== null) {
+        if (id === "high-entropy") {
+          while (
+            nextAssignment < assignments.length && assignments[nextAssignment].end <= match.index
+          ) {
+            nextAssignment++;
+          }
+          // More specific assignment findings use prefix-only redaction.
+          const assignment = assignments[nextAssignment];
+          if (assignment && assignment.start < regex.lastIndex) continue;
+          if (shannonEntropy(match[0]) <= 4.5) continue;
+        }
+        if (id === "env-secret" && level === "high") {
+          assignments.push({ start: match.index, end: regex.lastIndex });
+        }
         findings.push({
           filePath,
           line: i + 1,
-          patternId: pattern.id,
-          patternName: pattern.name,
-          severity: pattern.severity,
-          ...matchFields(pattern.id, displayMatch(pattern.id, line, match)),
+          patternId: id,
+          patternName: name,
+          severity,
+          ...matchFields(id, match),
         });
         // Prevent infinite loop on zero-length matches
         if (match[0].length === 0) regex.lastIndex++;

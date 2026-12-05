@@ -234,12 +234,39 @@ Deno.test("redactMatch", async (t) => {
     assertEquals(redactMatch("env-secret", "TOKEN: abc"), "TOKEN: …");
   });
 
-  await t.step("redacts only the value, not the rest of the matched text", () => {
-    const minified = scanContent("a.js", `{password:"hunter2",user:"bob",id:12345678}`, "medium");
-    assertEquals(minified[0].redactedMatch, 'password:"h…');
-    const query = scanContent("a.txt", "x?secret=abc&relay=wss://relay.example.com", "medium");
-    assertEquals(query[0].redactedMatch, "secret=…");
-  });
+  await t.step(
+    "redacts only the value, not the rest of the matched text",
+    () => {
+      const minified = scanContent(
+        "a.js",
+        `{password:"hunter2",user:"bob",id:12345678}`,
+        "medium",
+      );
+      assertEquals(minified[0].redactedMatch, 'password:"h…');
+      const query = scanContent(
+        "a.txt",
+        "x?secret=abc&relay=wss://relay.example.com",
+        "medium",
+      );
+      assertEquals(query[0].redactedMatch, "secret=…");
+      const fragment = scanContent(
+        "a.txt",
+        "x?secret=abc#public-navigation-state",
+        "medium",
+      );
+      assertEquals(fragment[0].redactedMatch, "secret=…");
+      const html = scanContent(
+        "a.html",
+        "<div>password=abc</div><div>public-content</div>",
+      );
+      assertEquals(html[0].redactedMatch, "password=…");
+      const tag = scanContent(
+        "a.html",
+        "<div password=abc>public-content</div>",
+      );
+      assertEquals(tag[0].redactedMatch, "password=…");
+    },
+  );
 
   await t.step("never reveals the tail of a bunker URL", () => {
     const redacted = redactMatch(
@@ -275,4 +302,80 @@ Deno.test("scanContent groups identical values via fingerprint", () => {
 Deno.test("scanContent widens env matches to the full variable name", () => {
   const [finding] = scanContent("config.js", "SESSION_SECRET=s3cr3t-v4lue-0123456789", "medium");
   assertEquals(finding.redactedMatch, "SESSION_SECRET=s3c…");
+});
+
+Deno.test("scanContent fingerprints assignment keys and values independently of syntax", () => {
+  const [env] = scanContent("config.env", "DB_PASSWORD=synthetic-value");
+  const [yaml] = scanContent("config.yml", "DB_PASSWORD: 'synthetic-value'");
+  const [js] = scanContent("config.js", '{DB_PASSWORD:"synthetic-value",id:1}');
+  const [json] = scanContent(
+    "config.json",
+    '{"DB_PASSWORD":"synthetic-value","id":2}',
+  );
+  const [otherKey] = scanContent(
+    "config.env",
+    "BACKUP_PASSWORD=synthetic-value",
+  );
+  const [quoted] = scanContent(
+    "config.env",
+    'DB_PASSWORD="synthetic-value#part one"',
+  );
+  const [otherValue] = scanContent(
+    "config.env",
+    'DB_PASSWORD="synthetic-value#part two"',
+  );
+
+  assertEquals(yaml.matchFingerprint, env.matchFingerprint);
+  assertEquals(js.matchFingerprint, env.matchFingerprint);
+  assertEquals(json.matchFingerprint, env.matchFingerprint);
+  assertEquals(otherKey.matchFingerprint === env.matchFingerprint, false);
+  assertEquals(quoted.matchFingerprint === otherValue.matchFingerprint, false);
+  assertEquals(
+    scanContent(
+      "config.js",
+      '{PASSWORD:"synthetic-one",API_KEY:"synthetic-two"}',
+    )
+      .map((finding) => finding.redactedMatch),
+    ['PASSWORD:"sy…', 'API_KEY:"sy…'],
+  );
+});
+
+Deno.test("scanContent suppresses overlapping entropy findings for secret assignments", () => {
+  const randomToken = "k5ZLMF8nRH4P6tpE0Aiqs7UVyW2cBm3DKhXfJjG9VwOo";
+  const findings = scanContent(
+    "config.js",
+    `VITE_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_API_KEY=abc PASSWORD="${randomToken}" ${randomToken}`,
+    "high",
+  );
+
+  assertEquals(findings.map(({ patternId }) => patternId), [
+    "env-secret",
+    "env-secret",
+    "high-entropy",
+  ]);
+  assertEquals(
+    findings[0].redactedMatch,
+    "VITE_ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789_API_KEY=…",
+  );
+  assertEquals(findings[1].redactedMatch, 'PASSWORD="k5ZLMF…');
+});
+
+Deno.test("scanContent suppresses secondary findings in bunker URL queries", () => {
+  const secret = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+  for (const level of ["medium", "high"] as const) {
+    const findings = scanContent(
+      "config.js",
+      `const url = \`bunker://public-id?relay=wss://relay.example.com&secret=${secret}\`;API_KEY="synthetic"`,
+      level,
+    );
+    assertEquals(
+      findings.map((
+        { patternId, redactedMatch },
+      ) => [patternId, redactedMatch]),
+      [
+        ["bunker-url", "bunker://p…"],
+        ["env-secret", 'API_KEY="s…'],
+      ],
+    );
+  }
 });

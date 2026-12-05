@@ -35,8 +35,12 @@ is reported once, on a single line, with a file count and the first location. Ea
 partially redacted copy of the value (such as `API_KEY=dem…` or `e3b0c4…b855`) so you can tell what
 matched without the full secret being printed.
 
-At most 10 groups are listed, with high-severity groups always shown. In an interactive terminal,
-press `e` to show the rest; elsewhere, rerun with `--verbose` to list everything.
+The default report lists up to 10 value groups and always shows high-severity groups, sensitive
+filenames, and unreadable files. If only one value group would be hidden, it shows that group too.
+When groups are hidden and both input and output are terminals, the report waits for one key. Press
+`e` to show the rest or any other key to continue. For automation that allocates a terminal, set
+`CI=1` or `NSITE_DISPLAY_MODE=non-interactive` to skip the prompt. Use `--verbose` to list every
+group without a prompt.
 
 ## Examples
 

@@ -51,8 +51,8 @@ export interface ScanFinding {
    */
   redactedMatch?: string;
   /**
-   * Non-reversible fingerprint of the full match, used only to group identical values
-   * across files. Absent for filename findings, which group by pattern instead.
+   * Internal grouping fingerprint of the matched value (key and value for
+   * assignments). Absent for filename findings, which group by pattern instead.
    */
   matchFingerprint?: string;
 }
