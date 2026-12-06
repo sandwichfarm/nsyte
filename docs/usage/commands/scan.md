@@ -25,8 +25,22 @@ nsyte scan [folder] [options]
 
 - `--scan-level <level>` — Scan sensitivity level: `low`, `medium`, or `high` (default: `medium`).
   Unknown values fall back to `medium`.
-- `-q, --quiet` — Show summary only, no findings detail (default: `false`)
-- `-v, --verbose` — Show verbose output with extra context (default: `false`)
+- `-q, --quiet` — Show the summary only, without the list of findings (default: `false`)
+- `-v, --verbose` — List every finding, with all the places each one appears (default: `false`)
+
+## Output
+
+Findings are grouped: the same value found in many files (for example a hash embedded in every page)
+is reported once, on a single line, with a file count and the first location. Each line shows a
+partially redacted copy of the value (such as `API_KEY=dem…` or `e3b0c4…b855`) so you can tell what
+matched without the full secret being printed.
+
+The default report lists up to 10 value groups and always shows high-severity groups, sensitive
+filenames, and unreadable files. If only one value group would be hidden, it shows that group too.
+When groups are hidden and both input and output are terminals, the report waits for one key. Press
+`e` to show the rest or any other key to continue. For automation that allocates a terminal, set
+`CI=1` or `NSITE_DISPLAY_MODE=non-interactive` to skip the prompt. Use `--verbose` to list every
+group without a prompt.
 
 ## Examples
 
@@ -42,7 +56,7 @@ Scan a specific build directory at high sensitivity, summary only (CI-friendly):
 nsyte scan dist --scan-level high --quiet
 ```
 
-Scan with extra context for each finding:
+List every finding and every file it appears in:
 
 ```bash
 nsyte scan ./public --verbose

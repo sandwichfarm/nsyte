@@ -45,6 +45,16 @@ export interface ScanFinding {
   severity: Severity;
   /** Truncated match preview — first 4 chars + "..." (NEVER full secret) */
   matchPreview: string;
+  /**
+   * Partially redacted match for display, e.g. `API_KEY=dem…` or `e3b0c4…b855`.
+   * Reveals a small, length-scaled slice of the value (NEVER the full secret).
+   */
+  redactedMatch?: string;
+  /**
+   * Internal grouping fingerprint of the matched value (key and value for
+   * assignments). Absent for filename findings, which group by pattern instead.
+   */
+  matchFingerprint?: string;
 }
 
 /**

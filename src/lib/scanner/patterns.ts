@@ -1,5 +1,18 @@
 import type { ScanPattern } from "./types.ts";
 
+export const BUNKER_URL_PATTERN = /bunker:\/\/[^\s"'`<>]+/;
+
+// Capture the full key and value separately from the assignment syntax. Quoted
+// values can contain spaces and delimiters that end unquoted values.
+const ASSIGNMENT_PREFIX =
+  /\b(?<prefix>(?<key>[a-z0-9_]*(?:PRIVATE_KEY|SECRET_KEY|SECRET|API_KEY|API_SECRET|TOKEN|PASSWORD|PASSPHRASE))["'`]?\s*[=:]\s*)(?=\S)/;
+const QUOTED_VALUE = /(?<quote>["'`])(?<quotedValue>(?:\\.|(?!\k<quote>)[^\\])*)\k<quote>/;
+const UNQUOTED_VALUE = /(?<openingQuote>["'`]?)(?<unquotedValue>[^"'`,;#&)}\]<>\s]*)/;
+export const SECRET_ASSIGNMENT_PATTERN = new RegExp(
+  `${ASSIGNMENT_PREFIX.source}(?:${QUOTED_VALUE.source}|${UNQUOTED_VALUE.source})`,
+  "i",
+);
+
 /**
  * All scanner patterns organized by level.
  * Patterns are evaluated per-line with regex.exec() or regex.test().
@@ -32,7 +45,7 @@ export const SCAN_PATTERNS: ScanPattern[] = [
   {
     id: "bunker-url",
     name: "Bunker Connection URL",
-    regex: /bunker:\/\/[^\s"'<>]+/,
+    regex: BUNKER_URL_PATTERN,
     severity: "high",
     level: "low",
     description: "NIP-46 bunker connection URL containing relay and secret parameters.",
@@ -50,8 +63,7 @@ export const SCAN_PATTERNS: ScanPattern[] = [
   {
     id: "env-secret",
     name: "Environment Variable Secret",
-    regex:
-      /(?:PRIVATE_KEY|SECRET_KEY|SECRET|API_KEY|API_SECRET|TOKEN|PASSWORD|PASSPHRASE)\s*[=:]\s*\S+/i,
+    regex: SECRET_ASSIGNMENT_PATTERN,
     severity: "medium",
     level: "medium",
     description: "Environment variable assignment containing a potentially sensitive value.",

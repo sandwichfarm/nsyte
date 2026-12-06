@@ -500,23 +500,38 @@ export async function deployCommand(
       );
 
       if (scanResult.findings.length > 0) {
-        displayScanReport(scanResult, false, options.verbose);
+        statusDisplay.clear();
+        const groups = await displayScanReport(scanResult, {
+          verbose: options.verbose,
+          interactive: !options.nonInteractive,
+          context: "deploy",
+        });
+
+        const likelySecrets = groups.filter((group) =>
+          group.kind === "value" && group.severity === "high"
+        ).length;
 
         if (options.nonInteractive) {
           // SCAN-06: Hard block in non-interactive mode
           console.error(
             colors.red(
-              `\nSecrets detected (${scanResult.findings.length} finding(s)). Aborting deploy in non-interactive mode.`,
+              `Deploy stopped: the secrets scan flagged ${groups.length} item(s) to review${
+                likelySecrets > 0 ? ` (${likelySecrets} likely secret(s))` : ""
+              }.`,
             ),
           );
           console.error(
-            colors.yellow("Use --skip-secrets-scan to bypass this check."),
+            colors.yellow(
+              "Remove or .nsyte-ignore the files, or pass --skip-secrets-scan if they are safe to publish.",
+            ),
           );
           return Deno.exit(1);
         } else {
           // SCAN-04 / D-11: Interactive prompt — default No
           const proceed = await Confirm.prompt({
-            message: "Secrets detected. Continue deploy?",
+            message: likelySecrets > 0
+              ? `${likelySecrets} likely secret(s) found. Deploy anyway?`
+              : "Deploy with the items above?",
             default: false,
           });
           if (!proceed) {
