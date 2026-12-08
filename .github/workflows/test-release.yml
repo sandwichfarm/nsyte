@@ -90,7 +90,9 @@ jobs:
 
   test-build-macos-arm:
     name: Test macOS Apple Silicon Build
-    runs-on: macos-26
+    # Cross-compiles with --target aarch64-apple-darwin, so it does not need an
+    # arm64 host. Hosted arm64 macOS runners can sit unassigned for long stretches.
+    runs-on: macos-15-intel
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -118,9 +120,12 @@ jobs:
           echo "Build successful!"
           ls -lh dist/
 
-      - name: Test binary
+      - name: Check binary architecture
+        # An Intel runner cannot execute the arm64 binary, so check what was
+        # built instead of running it.
         run: |
-          ./dist/nsyte-macos-arm64-test --version
+          file dist/nsyte-macos-arm64-test
+          file dist/nsyte-macos-arm64-test | grep -q "Mach-O 64-bit executable arm64"
 
       - name: Test UPX (best-effort)
         run: |

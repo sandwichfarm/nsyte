@@ -14,6 +14,8 @@ let
     denoDepsHash = "sha256-caJWOUsX5UOaGs2DkzniiiVs/1ac+1CoXPFdUy7Cz/k=";
 
     runFlags = [
+      # deno2nix's wrapper adds --vendor and --node-modules-dir=auto itself, which
+      # overrides deno.json's nodeModulesDir "none" (set for the changesets package.json).
       "--allow-run"
       "--allow-read"
       "--allow-write"

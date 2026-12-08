@@ -1,9 +1,10 @@
 {
   "name": "@nsyte/cli",
-  "version": "0.29.0",
+  "version": "0.29.1",
   "description": "nsyte - publish your site to nostr and blossom servers",
   "license": "MIT",
   "exports": "./src/cli.ts",
+  "nodeModulesDir": "none",
   "tasks": {
     "dev": "deno run --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys src/cli.ts",
     "test": "deno test --allow-all --no-check",
@@ -39,8 +40,6 @@
     "build:compressed:windows": "deno task compile:windows:production && deno task compress:windows",
     "build:compressed:all": "deno task compile:all:production && deno task compress:all",
     "install": "deno task compile && chmod +x dist/nsyte && rm /usr/local/bin/nsyte && mv dist/nsyte /usr/local/bin/nsyte",
-    "tag": "deno run --allow-read --allow-write --allow-run=git scripts/tag.ts",
-    "release": "deno run --allow-read --allow-run=git --allow-net scripts/release.ts",
     "docs:build": "./scripts/build-docs.sh",
     "docs:dev": "./scripts/serve-docs.sh",
     "docs:serve": "./scripts/serve-docs.sh",
@@ -76,11 +75,20 @@
     "@scure/bip32": "npm:@scure/bip32@^2.4.0",
     "@scure/bip39": "npm:@scure/bip39@^2.4.0"
   },
+  "publish": {
+    "exclude": [
+      ".changeset/",
+      "package.json"
+    ]
+  },
   "fmt": {
     "indentWidth": 2,
     "lineWidth": 100,
     "semiColons": true,
-    "singleQuote": false
+    "singleQuote": false,
+    "exclude": [
+      ".changeset/"
+    ]
   },
   "test": {
     "include": [
