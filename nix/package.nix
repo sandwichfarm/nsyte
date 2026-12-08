@@ -11,13 +11,11 @@ let
     inherit version src;
 
     entrypoint = "src/cli.ts";
-    denoDepsHash = "sha256-jAcJqwj4V4J2vY14AaFtG4CYlpSI5HruS0y5sSoZG0Y=";
+    denoDepsHash = "sha256-caJWOUsX5UOaGs2DkzniiiVs/1ac+1CoXPFdUy7Cz/k=";
 
     runFlags = [
-      "--vendor=true"
-      # deno.json sets nodeModulesDir to "none" for the changesets package.json;
-      # the packaged app runs from the vendored node_modules instead.
-      "--node-modules-dir=auto"
+      # deno2nix's wrapper adds --vendor and --node-modules-dir=auto itself, which
+      # overrides deno.json's nodeModulesDir "none" (set for the changesets package.json).
       "--allow-run"
       "--allow-read"
       "--allow-write"

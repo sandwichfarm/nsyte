@@ -3,7 +3,7 @@
  * Following the specification at https://nostr-nips.com/nip-46
  */
 import { qrcode as generateQrCodeForTerminal } from "@libs/qrcode";
-import { bytesToHex, hexToBytes, randomBytes } from "@noble/hashes/utils";
+import { bytesToHex, hexToBytes, randomBytes } from "@noble/hashes/utils.js";
 import { BLOSSOM_SERVER_LIST_KIND } from "applesauce-common/helpers";
 import { kinds } from "applesauce-core/helpers";
 import { NostrConnectSigner, PrivateKeySigner } from "applesauce-signers";

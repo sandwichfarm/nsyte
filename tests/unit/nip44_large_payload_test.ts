@@ -1,6 +1,6 @@
 import { assertEquals } from "@std/assert";
-import * as nip44 from "npm:nostr-tools/nip44";
-import { generateSecretKey, getPublicKey } from "npm:nostr-tools/pure";
+import * as nip44 from "npm:nostr-tools@^2.26.0/nip44";
+import { generateSecretKey, getPublicKey } from "npm:nostr-tools@^2.26.0/pure";
 import { PrivateKeySigner } from "applesauce-signers";
 
 /**
@@ -38,7 +38,7 @@ Deno.test("NIP-44 round-trips payloads larger than the old 65535-byte cap", () =
 });
 
 // Guard the implementation the NIP-46 client key actually encrypts with, as well as the
-// directly imported nostr-tools implementation. Applesauce v7 requires nostr-tools ^2.24.
+// directly imported nostr-tools implementation.
 Deno.test("applesauce PrivateKeySigner round-trips NIP-44 payloads larger than 65535 bytes", async () => {
   const a = new PrivateKeySigner();
   const b = new PrivateKeySigner();

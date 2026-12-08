@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1789244144,
-        "narHash": "sha256-/OD70+kdREsiHwp271iwBnFOeOnRo/sfB7+BFXDESE4=",
+        "lastModified": 1795796530,
+        "narHash": "sha256-T6IgSbOpeFjJqvBk1jOPkdIlj1UYale5RT5dddU4XVY=",
         "owner": "hzrd149",
         "repo": "deno2nix",
-        "rev": "9c2916fc8cc410308f0f5dba2a9a3f3a5283a780",
+        "rev": "e81554b85067190879c1d930b9ef123a90e3806e",
         "type": "github"
       },
       "original": {

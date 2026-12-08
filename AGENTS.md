@@ -183,5 +183,5 @@ Don't tag or push releases by hand. `deno.json` stays the version source of trut
 - Support latest Deno 2.x
 - Test cross-platform (Linux, macOS, Windows)
 - No `deno.land/x` imports (breaks JSR)
-- Applesauce v7 supplies `nostr-tools ^2.24` for large NIP-44 bunker signing payloads. Keep
+- Applesauce core 7.1 supplies `nostr-tools ^2.26.0` for large NIP-44 bunker signing payloads. Keep
   `tests/unit/nip44_large_payload_test.ts` passing when updating dependencies.

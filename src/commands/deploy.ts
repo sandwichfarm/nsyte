@@ -1,6 +1,6 @@
 import { colors } from "@cliffy/ansi/colors";
 import { Confirm, Input, Select } from "@cliffy/prompt";
-import { hexToBytes } from "@noble/hashes/utils";
+import { hexToBytes } from "@noble/hashes/utils.js";
 import { join } from "@std/path";
 import { getOutboxes, naddrEncode, npubEncode, relaySet } from "applesauce-core/helpers";
 import { loadAsyncMap } from "applesauce-loaders/helpers";

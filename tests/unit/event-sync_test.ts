@@ -93,6 +93,22 @@ for (const brokenSync of [false, true]) {
   });
 }
 
+Deno.test("event sync returns partial history when a timestamp exceeds the relay cap", async () => {
+  const events = Array.from(
+    { length: 150 },
+    (_, index) => ({ ...event(index + 1), created_at: 2 }),
+  );
+  const remote = testRelay([...events, event(0)], false);
+  const sync = createEventSync(testStore(), { relay: () => remote.relay });
+  const progress: SyncLoaderStatus[] = [];
+  const result = await sync(["wss://sync.example"], filter, (status) => progress.push(status));
+  assertEquals(result.length, 101);
+  assertEquals(result.at(-1)?.id, event(0).id);
+  const outcome = Object.values(progress.at(-1)!.relays)[0];
+  assertEquals(outcome.state, "incomplete");
+  assertEquals(outcome.incomplete?.timestamp, 2);
+});
+
 Deno.test("event sync keeps healthy relay results when another relay fails", async () => {
   const healthy = testRelay([event(1), event(2)]);
   const failed: SyncLoaderRelay = {
