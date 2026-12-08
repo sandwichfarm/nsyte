@@ -2,7 +2,7 @@
 
 This document covers the release and package-manager publishing workflow.
 For the changesets flow (changesets on PRs, the Version Packages PR, automatic
-release on merge) see [`RELEASE.md`](../RELEASE.md).
+release on merge) see [`RELEASE.md`](https://github.com/sandwichfarm/nsyte/blob/main/RELEASE.md).
 
 ---
 
