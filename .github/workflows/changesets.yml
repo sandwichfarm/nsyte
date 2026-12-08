@@ -1,4 +1,4 @@
-name: changesets
+name: changesets (CD dry run - throwaway)
 
 # On every push to main:
 #   1. If changesets are pending, open or update the "Version Packages" PR.
@@ -12,7 +12,7 @@ name: changesets
 
 on:
   push:
-    branches: [main]
+    branches: [ci/cd-dry-run]
   workflow_dispatch:
 
 permissions:
@@ -27,7 +27,7 @@ jobs:
     name: Version Packages PR
     # Never version or release from another ref, e.g. a manual run on
     # changeset-release/main.
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/ci/cd-dry-run' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -108,4 +108,5 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      dry_run: true
     secrets: inherit
