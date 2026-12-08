@@ -1,6 +1,6 @@
 {
   "name": "@nsyte/cli",
-  "version": "0.29.1",
+  "version": "0.29.2",
   "private": true,
   "description": "Release tooling only: lets changesets track the version. The CLI is published to JSR from deno.json. Keep this file free of dependencies so deno.lock is unaffected; CI installs the pinned changesets packages (see RELEASE.md).",
   "license": "MIT",
