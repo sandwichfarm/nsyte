@@ -15,6 +15,9 @@ let
 
     runFlags = [
       "--vendor=true"
+      # deno.json sets nodeModulesDir to "none" for the changesets package.json;
+      # the packaged app runs from the vendored node_modules instead.
+      "--node-modules-dir=auto"
       "--allow-run"
       "--allow-read"
       "--allow-write"
