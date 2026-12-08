@@ -90,7 +90,9 @@ jobs:
 
   test-build-macos-arm:
     name: Test macOS Apple Silicon Build
-    runs-on: macos-15
+    # Cross-compiles with --target aarch64-apple-darwin, so it does not need an
+    # arm64 host. Hosted arm64 macOS runners can sit unassigned for long stretches.
+    runs-on: macos-15-intel
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
