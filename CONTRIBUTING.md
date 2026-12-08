@@ -59,12 +59,7 @@ deno task compile
 
 ## Submitting Changes
 
-1. Push your changes to your fork:
-   ```bash
-   git push origin feature/your-feature-name
-   ```
-
-2. Add a changeset describing your change for users:
+1. Add a changeset describing your change for users:
 
    ```bash
    npx @changesets/cli          # pick patch / minor / major and write a summary
@@ -73,6 +68,11 @@ deno task compile
 
    Commit the generated file in `.changeset/`. Its summary becomes the changelog entry and the
    release notes. Don't bump versions yourself.
+
+2. Push your changes to your fork:
+   ```bash
+   git push origin feature/your-feature-name
+   ```
 
 3. Create a Pull Request on GitHub:
    - Provide a clear description of the changes
