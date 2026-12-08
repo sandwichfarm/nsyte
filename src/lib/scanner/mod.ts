@@ -11,6 +11,9 @@
 // Public API
 export {
   createMatchPreview,
+  fingerprintMatch,
+  redactMatch,
+  redactValue,
   scanContent,
   scanDirectory,
   scanFileList,
