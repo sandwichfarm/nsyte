@@ -120,9 +120,12 @@ jobs:
           echo "Build successful!"
           ls -lh dist/
 
-      - name: Test binary
+      - name: Check binary architecture
+        # An Intel runner cannot execute the arm64 binary, so check what was
+        # built instead of running it.
         run: |
-          ./dist/nsyte-macos-arm64-test --version
+          file dist/nsyte-macos-arm64-test
+          file dist/nsyte-macos-arm64-test | grep -q "Mach-O 64-bit executable arm64"
 
       - name: Test UPX (best-effort)
         run: |
