@@ -67,8 +67,8 @@ deno task compile
 2. Add a changeset describing your change for users:
 
    ```bash
-   npx changeset          # pick patch / minor / major and write a summary
-   npx changeset --empty  # for changes that should not be released (CI, docs, tests)
+   npx @changesets/cli          # pick patch / minor / major and write a summary
+   npx @changesets/cli --empty  # for changes that should not be released (CI, docs, tests)
    ```
 
    Commit the generated file in `.changeset/`. Its summary becomes the changelog entry and the

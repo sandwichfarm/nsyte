@@ -147,8 +147,8 @@ skills/nsyte/          # Agent skill (SKILL.md + references/ + assets/config.sch
 Every PR must include a changeset. The `changeset check` workflow fails a PR without one.
 
 ```bash
-npx changeset          # choose patch / minor / major, then write the summary
-npx changeset --empty  # CI, docs, tests or refactors that should not be released
+npx @changesets/cli          # choose patch / minor / major, then write the summary
+npx @changesets/cli --empty  # CI, docs, tests or refactors that should not be released
 ```
 
 - Commit the generated `.changeset/*.md` file with the PR.

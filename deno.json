@@ -78,8 +78,7 @@
   "publish": {
     "exclude": [
       ".changeset/",
-      "package.json",
-      "package-lock.json"
+      "package.json"
     ]
   },
   "fmt": {

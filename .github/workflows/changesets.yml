@@ -42,7 +42,6 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: "22"
-          cache: npm
 
       - name: Set up Deno
         uses: denoland/setup-deno@v2
@@ -50,7 +49,9 @@ jobs:
           deno-version: v2.x
 
       - name: Install changesets
-        run: npm ci
+        # Pinned here instead of in package.json so deno.lock stays free of
+        # Node-only tooling. Keep in sync with changeset-check.yml / changesets.yml.
+        run: npm install --no-save --no-package-lock @changesets/cli@2.31.1 @changesets/changelog-github@0.5.2
 
       - name: Create or update Version Packages PR
         id: changesets

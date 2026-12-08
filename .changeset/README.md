@@ -4,8 +4,8 @@ Every pull request that changes nsyte needs a changeset: a short markdown file i
 says how the version should change and what users should know about it.
 
 ```bash
-npx changeset          # pick patch / minor / major and write a summary
-npx changeset --empty  # for changes that need no release (CI, docs, refactors)
+npx @changesets/cli          # pick patch / minor / major and write a summary
+npx @changesets/cli --empty  # for changes that need no release (CI, docs, refactors)
 ```
 
 The summary becomes the entry in `CHANGELOG.md` and the body of the GitHub release, so write it for

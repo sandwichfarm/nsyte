@@ -19,8 +19,8 @@ Version Packages PR ──merge──▶ main ──changesets.yml──▶ rele
 ## 1. Every PR adds a changeset
 
 ```bash
-npx changeset          # choose patch / minor / major and write a user-facing summary
-npx changeset --empty  # for CI, docs, tests or refactors that should not release
+npx @changesets/cli          # choose patch / minor / major and write a user-facing summary
+npx @changesets/cli --empty  # for CI, docs, tests or refactors that should not release
 ```
 
 The `changeset check` workflow fails PRs that have none. The summary is copied into `CHANGELOG.md`
@@ -71,6 +71,13 @@ On any push where the `deno.json` version is already tagged, nothing is released
 publishes. `package.json` is private and exists only for changesets. The `version-packages` script
 keeps the two in step, and `changesets.yml` fails if they ever disagree.
 
+`package.json` deliberately has no dependencies. If it had any, Deno would record them in
+`deno.lock`, and the Nix build (which only sees `deno.json`, `deno.lock` and `src/`) would reject
+the lockfile. The changesets packages are pinned in `changesets.yml` and `changeset-check.yml`
+instead (`@changesets/cli@2.31.1`, `@changesets/changelog-github@0.5.2`). Locally, use
+`npx @changesets/cli`. To run `npm run version-packages` locally, first run
+`npm install --no-save --no-package-lock` with the same two packages.
+
 `deno.json` sets `"nodeModulesDir": "none"` so that the root `package.json` does not switch Deno to
 a local `node_modules` directory.
 
@@ -88,6 +95,6 @@ See `docs/RELEASING.md` for package-manager secrets and troubleshooting.
 
 | Command                    | Purpose                                                   |
 | -------------------------- | --------------------------------------------------------- |
-| `npx changeset`            | Add a changeset to the current branch.                    |
+| `npx @changesets/cli`      | Add a changeset to the current branch.                    |
 | `npm run version-packages` | What the Version Packages PR runs. Rarely needed locally. |
 | `deno task version <ver>`  | Set the `deno.json` version by hand (recovery only).      |
