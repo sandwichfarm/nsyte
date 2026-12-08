@@ -1,0 +1,39 @@
+name: changeset check
+
+# Every PR needs a changeset. Use `npx changeset --empty` for changes that
+# should not trigger a release. The Version Packages PR is exempt because it
+# consumes the changesets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  changeset:
+    name: Require a changeset
+    if: ${{ !startsWith(github.head_ref, 'changeset-release/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install changesets
+        run: npm ci
+
+      - name: Check for a changeset
+        run: |
+          if ! npx changeset status --since="origin/${{ github.base_ref }}"; then
+            echo "::error::This PR has no changeset. Run 'npx changeset' (or 'npx changeset --empty' if nothing should be released) and commit the file in .changeset/."
+            exit 1
+          fi

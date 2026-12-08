@@ -1,0 +1,94 @@
+name: changesets
+
+# On every push to main:
+#   1. If changesets are pending, open or update the "Version Packages" PR.
+#   2. If the version in deno.json has no tag yet (a Version Packages PR was just
+#      merged), build, publish to JSR, and create the GitHub release by calling
+#      release.yml. The release step creates the tag.
+#
+# Everything runs with GITHUB_TOKEN. Events caused by GITHUB_TOKEN do not start
+# other workflows, so the release is called directly with workflow_call rather
+# than through a tag push.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changesets-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Version Packages PR
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+      release: ${{ steps.gate.outputs.release }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install changesets
+        run: npm ci
+
+      - name: Create or update Version Packages PR
+        id: changesets
+        uses: changesets/action@v1
+        with:
+          version: npm run version-packages
+          title: Version Packages
+          commit: Version Packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide whether to release
+        id: gate
+        run: |
+          VERSION=$(jq -r .version deno.json)
+          PACKAGE_VERSION=$(jq -r .version package.json)
+          if [ "$VERSION" != "$PACKAGE_VERSION" ]; then
+            echo "::error::deno.json ($VERSION) and package.json ($PACKAGE_VERSION) disagree. Run 'npm run version-packages' or 'deno task version $PACKAGE_VERSION'."
+            exit 1
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null; then
+            echo "v${VERSION} is already tagged; nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "v${VERSION} is not tagged yet; releasing."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    name: Release
+    needs: version
+    if: ${{ needs.version.outputs.release == 'true' }}
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+    uses: ./.github/workflows/release.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    secrets: inherit

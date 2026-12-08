@@ -64,13 +64,23 @@ deno task compile
    git push origin feature/your-feature-name
    ```
 
-2. Create a Pull Request on GitHub:
+2. Add a changeset describing your change for users:
+
+   ```bash
+   npx changeset          # pick patch / minor / major and write a summary
+   npx changeset --empty  # for changes that should not be released (CI, docs, tests)
+   ```
+
+   Commit the generated file in `.changeset/`. Its summary becomes the changelog entry and the
+   release notes. Don't bump versions yourself.
+
+3. Create a Pull Request on GitHub:
    - Provide a clear description of the changes
    - Reference any related issues
    - Include screenshots for UI changes
    - Ensure all CI checks pass
 
-3. Address review feedback:
+4. Address review feedback:
    - Make requested changes
    - Push additional commits to your branch
    - The PR will update automatically

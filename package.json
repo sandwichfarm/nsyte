@@ -1,0 +1,15 @@
+{
+  "name": "@nsyte/cli",
+  "version": "0.29.0",
+  "private": true,
+  "description": "Release tooling only. The package is published to JSR from deno.json; this file exists so changesets can track versions.",
+  "license": "MIT",
+  "scripts": {
+    "changeset": "changeset",
+    "version-packages": "changeset version && deno run --allow-read --allow-write --allow-env scripts/sync-version.ts --from-package && deno fmt CHANGELOG.md"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "^0.5.1",
+    "@changesets/cli": "^2.29.7"
+  }
+}

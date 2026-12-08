@@ -1,54 +1,93 @@
 # Release Process
 
-## Version Source of Truth
+Releases use [changesets](https://github.com/changesets/changesets) and run automatically from
+`main`. Nobody tags or bumps versions by hand.
 
-`deno.json` is the single source of truth for the version number. The `src/version.ts` module
-imports it via a JSON import, so there is nothing to keep in sync manually.
+## Overview
 
 ```
-deno.json  --(JSON import)-->  src/version.ts  -->  CLI --version output
+PR + .changeset/*.md ──merge──▶ main ──changesets.yml──▶ "Version Packages" PR
+                                                          (package.json, deno.json, CHANGELOG.md)
+Version Packages PR ──merge──▶ main ──changesets.yml──▶ release.yml (workflow_call)
+                                                          ├─ build binaries (linux, macOS x2, windows)
+                                                          ├─ publish to JSR
+                                                          ├─ create tag + GitHub release
+                                                          │    (body = CHANGELOG.md section)
+                                                          └─ dispatch publish-packages.yml
 ```
 
-## Local Release (Tag Push)
+## 1. Every PR adds a changeset
 
-1. **Set the version** in `deno.json`:
+```bash
+npx changeset          # choose patch / minor / major and write a user-facing summary
+npx changeset --empty  # for CI, docs, tests or refactors that should not release
+```
 
-   ```bash
-   deno task version 0.23.0
-   ```
+The `changeset check` workflow fails PRs that have none. The summary is copied into `CHANGELOG.md`
+and into the GitHub release body, so write it for users.
 
-   This updates only `deno.json`. No git operations are performed.
+`@changesets/changelog-github` adds the PR link, the commit and a "Thanks @author" to each entry. To
+credit a different PR (for example when you add a changeset after the fact), start the summary with
+these lines:
 
-2. **Create the git tag** (commits `deno.json` if changed, creates `v0.23.0` tag):
+```md
+---
+"@nsyte/cli": patch
+---
 
-   ```bash
-   deno task tag
-   ```
+pr: #171 commit: 1971555 author: @dskvr
 
-3. **Push the tag** to trigger the release workflow:
+What changed, for users.
+```
 
-   ```bash
-   deno task release
-   ```
+## 2. The Version Packages PR
 
-   This pushes commits and the tag to `origin`. The `Build and Release` GitHub Action runs
-   automatically on tag push.
+On every push to `main`, `.github/workflows/changesets.yml` runs `changesets/action`. If changesets
+are pending, it opens or updates a PR titled **Version Packages** on `changeset-release/main`. That
+PR runs `npm run version-packages`, which:
 
-## Manual Release (workflow_dispatch)
+1. `changeset version`: bumps `package.json`, writes `CHANGELOG.md` and deletes the consumed
+   changesets.
+2. `scripts/sync-version.ts --from-package`: copies the version into `deno.json`.
+3. `deno fmt CHANGELOG.md`.
 
-You can also trigger a release from the GitHub Actions UI:
+The PR is opened with `GITHUB_TOKEN`, so GitHub does not start CI on it. To run CI anyway, close and
+reopen the PR.
 
-1. Go to **Actions > Build and Release > Run workflow**
-2. Enter the version number (e.g., `0.23.0`)
-3. The workflow runs `sync-version.ts` to update `deno.json` before building
+## 3. Merging releases
 
-For tag-triggered releases, `deno.json` already has the correct version from the tagging step, so
-the sync is skipped.
+When the Version Packages PR is merged, `changesets.yml` runs again. No changesets are pending, and
+`deno.json` holds a version with no `v<version>` tag, so it calls `release.yml` with that version.
+`release.yml` builds and uploads the binaries, publishes to JSR, then creates the tag on the merge
+commit along with the GitHub release. The release notes come from
+`scripts/changelog-section.ts <version>`, followed by the install instructions. Finally it
+dispatches `publish-packages.yml` (AUR, Homebrew, Scoop, winget, Nix).
 
-## What Each Task Does
+On any push where the `deno.json` version is already tagged, nothing is released.
 
-| Task                      | Purpose                                                             |
-| ------------------------- | ------------------------------------------------------------------- |
-| `deno task version <ver>` | Updates `deno.json` version field. No git operations.               |
-| `deno task tag`           | Reads version from `deno.json`, commits if needed, creates git tag. |
-| `deno task release`       | Reads version from `deno.json`, pushes commits and tag to origin.   |
+## Version source of truth
+
+`deno.json` is the version the CLI reports (`src/version.ts` imports it) and the version JSR
+publishes. `package.json` is private and exists only for changesets. The `version-packages` script
+keeps the two in step, and `changesets.yml` fails if they ever disagree.
+
+`deno.json` sets `"nodeModulesDir": "none"` so that the root `package.json` does not switch Deno to
+a local `node_modules` directory.
+
+## Manual fallbacks
+
+- **Re-run a failed release:** re-run the failed jobs of the `changesets` run, or run **Actions →
+  build & release → Run workflow** with the version (`replace_release` replaces an existing GitHub
+  release).
+- **Tag push:** pushing a `v*` tag still triggers `release.yml`.
+- **Package managers only:** run `publish-packages.yml` with the tag and the package manager.
+
+See `docs/RELEASING.md` for package-manager secrets and troubleshooting.
+
+## Tasks
+
+| Command                    | Purpose                                                   |
+| -------------------------- | --------------------------------------------------------- |
+| `npx changeset`            | Add a changeset to the current branch.                    |
+| `npm run version-packages` | What the Version Packages PR runs. Rarely needed locally. |
+| `deno task version <ver>`  | Set the `deno.json` version by hand (recovery only).      |

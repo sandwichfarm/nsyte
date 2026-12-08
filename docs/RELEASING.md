@@ -1,10 +1,17 @@
 # Releasing nsyte
 
 This document covers the release and package-manager publishing workflow.
+For the changesets flow (changesets on PRs, the Version Packages PR, automatic
+release on merge) see [`RELEASE.md`](../RELEASE.md).
 
 ---
 
 ## Release authentication and package dispatch
+
+`changesets.yml` runs on every push to `main`. When the `deno.json` version has
+no tag (right after a Version Packages PR is merged), it calls `release.yml`
+through `workflow_call`. Calling it directly is required because the push, tag
+and PR events made with `GITHUB_TOKEN` do not start other workflows.
 
 `release.yml` uses the short-lived repository `GITHUB_TOKEN` to create the
 GitHub Release. The release job has job-scoped `contents: write` permission for
