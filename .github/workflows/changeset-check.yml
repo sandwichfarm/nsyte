@@ -1,0 +1,52 @@
+name: changeset check
+
+# Every PR needs a changeset. Use `npx @changesets/cli --empty` for changes that
+# should not trigger a release. The Version Packages PR is exempt because it
+# consumes the changesets.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  changeset:
+    name: Require a changeset
+    if: ${{ !startsWith(github.head_ref, 'changeset-release/') }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install changesets
+        # Pinned here instead of in package.json so deno.lock stays free of
+        # Node-only tooling. Keep in sync with changeset-check.yml / changesets.yml.
+        run: npm install --no-save --no-package-lock @changesets/cli@2.31.1 @changesets/changelog-github@0.5.2
+
+      - name: Check for a changeset
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          HINT="Run 'npx @changesets/cli' (or 'npx @changesets/cli --empty' if nothing should be released) and commit the file in .changeset/."
+          # changeset status ignores some paths (e.g. .github/**), so also
+          # require the PR to add a changeset file itself.
+          ADDED=$(git diff --name-only --diff-filter=A "origin/${BASE_REF}...HEAD" -- '.changeset/*.md' ':(exclude).changeset/README.md')
+          if [ -z "$ADDED" ]; then
+            echo "::error::This PR adds no changeset. $HINT"
+            exit 1
+          fi
+          echo "Changesets added by this PR:"
+          echo "$ADDED"
+          if ! npx --no-install changeset status --since="origin/${BASE_REF}"; then
+            echo "::error::changeset status failed. $HINT"
+            exit 1
+          fi

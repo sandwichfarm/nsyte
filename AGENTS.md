@@ -142,9 +142,44 @@ skills/nsyte/          # Agent skill (SKILL.md + references/ + assets/config.sch
 - Store sensitive data in secure storage (SecretsManager)
 - Clear sensitive data from memory when done
 
+## Pull Requests & Changesets
+
+Every PR must include a changeset. The `changeset check` workflow fails a PR without one.
+
+```bash
+npx @changesets/cli          # choose patch / minor / major, then write the summary
+npx @changesets/cli --empty  # CI, docs, tests or refactors that should not be released
+```
+
+- Commit the generated `.changeset/*.md` file with the PR.
+- The summary goes verbatim into `CHANGELOG.md` and the GitHub release body. Write it for users:
+  what changed and why they care, not how it was implemented.
+- Bump rules (pre-1.0): `patch` for fixes and small behaviour changes, `minor` for new commands,
+  flags or notable features, `major` only for an intentional 1.0 or breaking release.
+- Don't edit `version` in `deno.json` or `package.json`, and don't edit `CHANGELOG.md` by hand. The
+  Version Packages PR does that.
+- To credit a different PR, commit or author than the one that adds the changeset, start the summary
+  with `pr: #123`, `commit: abc1234` and `author: @name` lines, one per line.
+
+## Release Procedure
+
+Releases are automated (see `RELEASE.md`):
+
+1. PRs with changesets merge to `main`. `.github/workflows/changesets.yml` opens or updates a
+   **Version Packages** PR. That PR bumps `package.json`, syncs `deno.json` and writes
+   `CHANGELOG.md`.
+2. Merging the Version Packages PR releases. The same workflow sees that the `deno.json` version has
+   no tag and calls `release.yml`. That workflow builds the binaries, publishes to JSR, creates the
+   tag and the GitHub release (whose body is the `CHANGELOG.md` section), and dispatches
+   `publish-packages.yml`.
+
+Don't tag or push releases by hand. `deno.json` stays the version source of truth for the CLI.
+`package.json` exists only so changesets can track the version, and `deno.json` sets
+`"nodeModulesDir": "none"` so Deno ignores it.
+
 ## Publishing & Compatibility
 
-- Ensure `deno publish --dry-run` passes before releasing
+- Ensure `deno publish --dry-run` passes before merging a Version Packages PR
 - Support latest Deno 2.x
 - Test cross-platform (Linux, macOS, Windows)
 - No `deno.land/x` imports (breaks JSR)
