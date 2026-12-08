@@ -12,6 +12,11 @@ on:
         description: "Version number (without v prefix, e.g., 1.0.0)"
         required: true
         type: string
+      dry_run:
+        description: "Build and write release notes only: no JSR publish, release or package dispatch"
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       version:
@@ -25,6 +30,11 @@ on:
         default: false
       replace_release:
         description: "Replace existing release if present"
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: "Build and write release notes only: no JSR publish, release or package dispatch"
         required: false
         type: boolean
         default: false
@@ -393,7 +403,7 @@ jobs:
           echo "✅ JSR publish dry run successful"
 
       - name: Publish to JSR
-        if: ${{ steps.jsr_version.outputs.exists != 'true' }}
+        if: ${{ steps.jsr_version.outputs.exists != 'true' && !inputs.dry_run }}
         run: deno publish --allow-dirty
 
   release:
@@ -419,7 +429,7 @@ jobs:
           echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
 
       - name: Remove existing release if requested
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_release }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_release && !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -577,7 +587,15 @@ jobs:
           } > release/notes.md
           cat release/notes.md
 
+      - name: Upload release preview (dry run)
+        if: ${{ inputs.dry_run }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-preview
+          path: release/
+
       - name: Create GitHub Release
+        if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.version != '' && format('v{0}', env.VERSION) || github.ref_name }}
@@ -604,7 +622,7 @@ jobs:
           fail_on_unmatched_files: false
 
       - name: Publish packages
-        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.draft }}
+        if: ${{ !inputs.dry_run && (github.event_name != 'workflow_dispatch' || !inputs.draft) }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: v${{ env.VERSION }}
