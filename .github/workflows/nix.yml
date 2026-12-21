@@ -39,7 +39,12 @@ jobs:
             runner: macos-15-intel
           - system: aarch64-darwin
             runner: macos-26
-    runs-on: ${{ matrix.runner }}
+    # Hosted macOS arm64 runners are often unavailable, so outside pushes to main
+    # and manual runs the aarch64-darwin check only evaluates its derivations on
+    # Linux. The native aarch64-darwin build still runs on main and on dispatch.
+    runs-on: ${{ matrix.system == 'aarch64-darwin' && !(github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && 'ubuntu-latest' || matrix.runner }}
+    env:
+      EVAL_ONLY: ${{ matrix.system == 'aarch64-darwin' && !(github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
     timeout-minutes: 20
     steps:
       - name: Checkout source
@@ -48,11 +53,20 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@v31
 
+      - name: Evaluate ${{ matrix.system }} derivations (no native runner)
+        if: env.EVAL_ONLY == 'true'
+        run: |
+          nix flake check --no-build --all-systems --option allow-import-from-derivation false
+          nix eval --raw ".#packages.${{ matrix.system }}.default.drvPath"
+
       - name: Check flake
+        if: env.EVAL_ONLY != 'true'
         run: nix flake check --print-build-logs
 
       - name: Build package
+        if: env.EVAL_ONLY != 'true'
         run: nix build ".#packages.${{ matrix.system }}.default" --print-build-logs
 
       - name: Smoke test packaged CLI
+        if: env.EVAL_ONLY != 'true'
         run: nix run ".#packages.${{ matrix.system }}.default" -- --version
