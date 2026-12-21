@@ -92,6 +92,8 @@ export interface DeployCommandOptions {
   sec?: string;
   /** When true, prompt for the secret at runtime instead of reading it from --sec */
   promptSec?: boolean;
+  /** Stored bunker to sign with (hex pubkey, npub, or NIP-05); overrides config bunkerPubkey */
+  bunker?: string;
   concurrency: number;
   fallback?: string;
   publishAppHandler: boolean;
@@ -196,6 +198,10 @@ export function registerDeployCommand(): void {
     .option(
       "--prompt-sec",
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
+    )
+    .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
     )
     .option("--sync", "Check all servers and upload missing blobs.", {
       default: false,
@@ -782,11 +788,11 @@ async function resolveContext(
       gatewayHostnames: ["nsite.lol"],
     };
 
-    if (!authKeyHex && !options.sec) {
+    if (!authKeyHex && !options.sec && !options.bunker) {
       return {
         config,
         authKeyHex,
-        error: "Missing signing key: --no-config requires --sec for authentication.",
+        error: "Missing signing key: --no-config requires --sec or --bunker for authentication.",
       };
     }
   } else if (options.nonInteractive) {
@@ -832,13 +838,13 @@ async function resolveContext(
       };
     }
 
-    if (!authKeyHex && !options.sec) {
+    if (!authKeyHex && !options.sec && !options.bunker) {
       if (!existingProjectData?.bunkerPubkey) {
         return {
           config: existingProjectData,
           authKeyHex,
           error:
-            "Missing signing key: For non-interactive mode, provide --sec, or ensure a bunker is configured in .nsite/config.json.",
+            "Missing signing key: For non-interactive mode, provide --sec or --bunker, or ensure a bunker is configured in .nsite/config.json.",
         };
       } else {
         log.info(
@@ -895,7 +901,7 @@ async function resolveContext(
       keyFromInteractiveSetup = setupResult.privateKey;
     } else {
       config = currentProjectData;
-      if (!options.sec && !config?.bunkerPubkey) {
+      if (!options.sec && !options.bunker && !config?.bunkerPubkey) {
         log.info(
           "Project is configured but no signing method found (CLI key, CLI bunker, or configured bunker). Running key setup...",
         );
@@ -957,12 +963,18 @@ async function initSigner(
   // Priority: CLI option > interactive input > config bunker
   const signerResult = await createSignerFromFactory({
     sec: options.sec || authKeyHex || undefined,
+    bunker: options.bunker,
     bunkerPubkey: config?.bunkerPubkey,
   });
 
   // If signer factory succeeded, return it
   if (!("error" in signerResult)) {
     return signerResult.signer;
+  }
+
+  // An explicit --bunker selection never falls back to the configured bunker
+  if (options.bunker) {
+    return signerResult;
   }
 
   // If signer factory failed but we have a stored bunker, try to use it
@@ -1046,7 +1058,7 @@ async function initSigner(
   }
   return {
     error:
-      "No valid signing method could be initialized. Please provide --sec with nsec, nbunksec, bunker URL, or hex key, or configure a bunker in .nsite/config.json.",
+      "No valid signing method could be initialized. Please provide --sec with nsec, nbunksec, bunker URL, or hex key, --bunker with the pubkey of a stored bunker, or configure a bunker in .nsite/config.json.",
   };
 }
 

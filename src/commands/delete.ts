@@ -159,6 +159,10 @@ export function registerDeleteCommand() {
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
     )
     .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
+    )
+    .option(
       "-d, --name <name:string>",
       "The site identifier for named sites (kind 35128). If not provided, deletes root site (kind 15128).",
     )
@@ -196,8 +200,8 @@ export function registerDeleteCommand() {
 
       // If --name is provided, use simplified flow to delete specific named site
       if (options.name) {
-        // Resolve pubkey
-        const pubkey = await resolvePubkey(options);
+        // Resolve pubkey (with --bunker, the stored bunker's signer is the source of truth)
+        const expectedPubkey = options.bunker ? undefined : await resolvePubkey(options);
         const relays = resolveRelays(options, config, false);
 
         if (relays.length === 0) {
@@ -212,6 +216,7 @@ export function registerDeleteCommand() {
         // Initialize signer
         const signerResult = await createSigner({
           sec: options.sec,
+          bunker: options.bunker,
           bunkerPubkey: config?.bunkerPubkey,
         });
 
@@ -220,9 +225,9 @@ export function registerDeleteCommand() {
           return Deno.exit(1);
         }
 
-        const { signer, pubkey: signerPubkey } = signerResult;
+        const { signer, pubkey } = signerResult;
         // Verify pubkey matches
-        if (signerPubkey !== pubkey) {
+        if (expectedPubkey !== undefined && pubkey !== expectedPubkey) {
           console.log(colors.red("Pubkey mismatch between resolved pubkey and signer"));
           return Deno.exit(1);
         }
@@ -432,6 +437,7 @@ export function registerDeleteCommand() {
       // Initialize signer
       const signerResult = await createSigner({
         sec: options.sec,
+        bunker: options.bunker,
         bunkerPubkey: config?.bunkerPubkey,
       });
 

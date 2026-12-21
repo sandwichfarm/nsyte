@@ -11,7 +11,6 @@ import { Command } from "@cliffy/command";
 import { Confirm, Input, Select } from "@cliffy/prompt";
 import { join } from "@std/path";
 import { npubEncode } from "applesauce-core/helpers";
-import { decodeNbunksec } from "applesauce-signers/helpers";
 import { NostrConnectSigner } from "applesauce-signers";
 import { readProjectFile, writeProjectFile } from "../lib/config.ts";
 import { parseRelayInput, validateRelayInput } from "../lib/utils.ts";
@@ -29,6 +28,9 @@ import { EncryptedStorage } from "../lib/secrets/encrypted-storage.ts";
 import { SecretsManager } from "../lib/secrets/mod.ts";
 import { truncateHash } from "../ui/browse/renderer.ts";
 import nsyte from "./root.ts";
+import { resolveStoredBunkerPubkey } from "../lib/auth/stored-bunker.ts";
+
+export { resolveStoredBunkerPubkey };
 
 const log = createLogger("bunker");
 const SERVICE_NAME = "nsyte";
@@ -279,31 +281,6 @@ export async function importNbunk(nbunkString?: string): Promise<void> {
     console.error(colors.red(`Failed to import nbunksec: ${errorMessage}`));
     Deno.exit(1);
   }
-}
-
-/**
- * Resolve a user-supplied bunker identifier (hex, npub, nprofile, or NIP-05) to the pubkey it is
- * stored under. Bunkers are keyed by either the user's pubkey or the remote signer's pubkey
- * depending on how they were added, so fall back to matching the remote signer pubkey inside
- * each stored nbunksec. Returns the normalized pubkey unchanged if nothing matches.
- */
-export async function resolveStoredBunkerPubkey(input: string): Promise<string> {
-  const pubkey = await normalizePubkeyInput(input);
-  const secretsManager = SecretsManager.getInstance();
-  const storedPubkeys = await secretsManager.getAllPubkeys();
-  if (storedPubkeys.includes(pubkey)) return pubkey;
-
-  for (const storedPubkey of storedPubkeys) {
-    const nbunkString = await secretsManager.getNbunk(storedPubkey);
-    if (!nbunkString) continue;
-    try {
-      if (decodeNbunksec(nbunkString).pubkey === pubkey) return storedPubkey;
-    } catch {
-      // Skip unreadable entries; they can't match
-    }
-  }
-
-  return pubkey;
 }
 
 /**
