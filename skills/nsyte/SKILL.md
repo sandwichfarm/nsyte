@@ -546,8 +546,10 @@ nsyte undeploy -d blog --yes --sec "$NBUNK_SECRET"
 
 `delete` (aliases `purge`, `prg` — deprecated) is selective; `undeploy` always removes blobs and the
 manifest. Given paths, `delete` keeps the site and only drops those files (missing paths abort;
-`--include-blobs` then deletes only blobs no remaining path uses). Relays may not honor delete
-requests; treat deletion as best-effort.
+`--include-blobs` then deletes only blobs no remaining path uses). `delete` needs no
+`.nsite/config.json`: sign with `--sec "$VAR"` and pass `-y` without a TTY; blob servers fall back
+to the manifest's `server` tags. Relays may not honor delete requests; treat deletion as
+best-effort.
 
 ---
 

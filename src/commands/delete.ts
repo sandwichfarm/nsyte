@@ -19,7 +19,7 @@ import {
   normalizeSitePath,
   selectUnreferencedBlobHashes,
 } from "../lib/manifest.ts";
-import { resolvePubkey, resolveRelays } from "../lib/resolver-utils.ts";
+import { resolveRelays } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
 import { formatSectionHeader } from "../ui/formatters.ts";
 import { formatManifestIdWithAge } from "../ui/time-formatter.ts";
@@ -217,6 +217,21 @@ interface DeletePathsOptions extends DeleteDryRunOptions {
   yes?: boolean;
 }
 
+/**
+ * Blossom servers for blob deletion: --servers, then config servers, then the
+ * manifest's own server tags (so deletion works without a project config).
+ */
+export function resolveBlobDeleteServers(
+  cliServers: string | undefined,
+  configServers: string[] | undefined,
+  manifest: NostrEvent,
+): string[] {
+  const fromCli = parseServerList(cliServers);
+  if (fromCli.length > 0) return fromCli;
+  if (configServers && configServers.length > 0) return configServers;
+  return getManifestServers(manifest).map((url) => url.toString());
+}
+
 function parseServerList(value: string | undefined): string[] {
   return value ? value.split(",").map((s) => s.trim()).filter((s) => s) : [];
 }
@@ -230,13 +245,13 @@ function parseServerList(value: string | undefined): string[] {
 async function deleteSitePaths(
   paths: string[],
   options: DeletePathsOptions,
-  config: ProjectConfig,
+  config: ProjectConfig | null,
 ): Promise<number> {
   const relays = resolveRelays(options, config, false);
   if (relays.length === 0) {
     console.log(
       colors.red(
-        "No relays configured. Please specify with --relays or configure in .nsite/config.json",
+        "No relays configured. Please specify with --relays.",
       ),
     );
     return 1;
@@ -244,7 +259,7 @@ async function deleteSitePaths(
 
   const signerResult = await createSigner({
     sec: options.sec,
-    bunkerPubkey: config.bunkerPubkey,
+    bunkerPubkey: config?.bunkerPubkey,
   });
   if ("error" in signerResult) {
     console.log(colors.red(`Failed to create signer: ${signerResult.error}`));
@@ -312,11 +327,7 @@ async function deleteSitePaths(
       ? selectUnreferencedBlobHashes(plan.removedPathTags, plan.remainingPathTags)
       : [];
     const servers = options.includeBlobs
-      ? (parseServerList(options.servers).length > 0
-        ? parseServerList(options.servers)
-        : (config.servers && config.servers.length > 0)
-        ? config.servers
-        : getManifestServers(manifest).map((url) => url.toString()))
+      ? resolveBlobDeleteServers(options.servers, config?.servers, manifest)
       : [];
 
     if (options.includeBlobs) {
@@ -396,7 +407,9 @@ async function deleteSitePaths(
       if (blobHashes.length === 0) {
         console.log(colors.yellow("No unreferenced blobs to delete."));
       } else if (servers.length === 0) {
-        console.log(colors.yellow("No blossom servers configured for blob deletion."));
+        console.log(colors.yellow(
+          "No blossom servers found for blob deletion: pass --servers to delete blobs.",
+        ));
       } else {
         console.log(colors.cyan("\n🌸 Deleting blobs from blossom servers..."));
         await deleteBlobsFromServers(blobHashes, servers, signer);
@@ -460,16 +473,13 @@ export function registerDeleteCommand() {
       log.debug(`Starting deleteCommand with options: ${JSON.stringify(options)}`);
       console.log(colors.bold.magenta("\nnsyte delete\n"));
 
-      // Prompt for the secret at runtime if requested
-      await resolvePromptSec(options, readProjectFile(options.config)?.bunkerPubkey);
-
-      // Get config
+      // The project config is optional: without one, sign with --sec / --prompt-sec and
+      // take relays and servers from flags, the manifest, and the user's outbox relays.
       log.debug("Reading project file...");
       const config = readProjectFile(options.config);
-      if (!config) {
-        console.log(colors.red("No .nsite/config.json found. Please run 'nsyte init' first."));
-        return Deno.exit(1);
-      }
+
+      // Prompt for the secret at runtime if requested
+      await resolvePromptSec(options, config?.bunkerPubkey);
 
       // Paths given: remove just those paths by publishing an updated manifest
       if (sitePaths.length > 0) {
@@ -478,14 +488,12 @@ export function registerDeleteCommand() {
 
       // If --name is provided, use simplified flow to delete specific named site
       if (options.name) {
-        // Resolve pubkey
-        const pubkey = await resolvePubkey(options);
         const relays = resolveRelays(options, config, false);
 
         if (relays.length === 0) {
           console.log(
             colors.red(
-              "No relays configured. Please specify with --relays or configure in .nsite/config.json",
+              "No relays configured. Please specify with --relays.",
             ),
           );
           return Deno.exit(1);
@@ -502,12 +510,8 @@ export function registerDeleteCommand() {
           return Deno.exit(1);
         }
 
-        const { signer, pubkey: signerPubkey } = signerResult;
-        // Verify pubkey matches
-        if (signerPubkey !== pubkey) {
-          console.log(colors.red("Pubkey mismatch between resolved pubkey and signer"));
-          return Deno.exit(1);
-        }
+        // The signer's pubkey is the site owner: only its own manifests can be deleted.
+        const { signer, pubkey } = signerResult;
 
         const displayName = await getUserDisplayName(pubkey);
 
@@ -552,9 +556,9 @@ export function registerDeleteCommand() {
         }
 
         if (options.dryRun) {
-          const servers = options.servers
-            ? options.servers.split(",").map((s: string) => s.trim()).filter((s: string) => s)
-            : (config.servers || []);
+          const servers = options.includeBlobs
+            ? resolveBlobDeleteServers(options.servers, config?.servers, manifest)
+            : [];
           await handleDeleteDryRun(
             `named site "${options.name}"`,
             manifest,
@@ -605,9 +609,7 @@ export function registerDeleteCommand() {
 
         // Delete blobs from blossom servers if requested
         if (options.includeBlobs) {
-          const servers = options.servers
-            ? options.servers.split(",").map((s) => s.trim()).filter((s) => s)
-            : (config.servers || []);
+          const servers = resolveBlobDeleteServers(options.servers, config?.servers, manifest);
 
           if (servers.length > 0) {
             console.log(colors.cyan("\n🌸 Deleting blobs from blossom servers..."));
@@ -634,7 +636,9 @@ export function registerDeleteCommand() {
               await deleteBlobsFromServers(Array.from(blobHashes), servers, signer);
             }
           } else {
-            console.log(colors.yellow("No blossom servers configured for blob deletion."));
+            console.log(colors.yellow(
+              "No blossom servers found for blob deletion: pass --servers to delete blobs.",
+            ));
           }
         }
 
@@ -652,7 +656,7 @@ export function registerDeleteCommand() {
       if (relays.length === 0) {
         console.log(
           colors.red(
-            "No relays configured. Please specify with --relays or configure in .nsite/config.json",
+            "No relays configured. Please specify with --relays.",
           ),
         );
         return Deno.exit(1);
@@ -677,15 +681,6 @@ export function registerDeleteCommand() {
       console.log(`User: ${colors.cyan(displayName)}`);
       console.log(`Relays: ${colors.cyan(relays.join(", "))}`);
 
-      // Resolve servers if blob deletion is requested
-      const servers = (options.includeBlobs && options.servers)
-        ? options.servers.split(",").map((s) => s.trim()).filter((s) => s)
-        : (options.includeBlobs ? config.servers || [] : []);
-
-      if (options.includeBlobs && servers.length > 0) {
-        console.log(`Blossom Servers: ${colors.cyan(servers.join(", "))}`);
-      }
-
       // Fetch root site manifest (kind 15128, no d tag)
       console.log(colors.cyan("\nFetching root site manifest..."));
       const trustedManifest = await fetchTrustedSiteManifestEvent(relays, pubkey);
@@ -702,6 +697,14 @@ export function registerDeleteCommand() {
           `Found manifest event: ${formatManifestIdWithAge(manifest.id, manifest.created_at)}`,
         ),
       );
+
+      // Resolve servers if blob deletion is requested
+      const servers = options.includeBlobs
+        ? resolveBlobDeleteServers(options.servers, config?.servers, manifest)
+        : [];
+      if (options.includeBlobs && servers.length > 0) {
+        console.log(`Blossom Servers: ${colors.cyan(servers.join(", "))}`);
+      }
 
       // Show what will be deleted
       const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
@@ -782,6 +785,12 @@ export function registerDeleteCommand() {
 
           await deleteBlobsFromServers(Array.from(blobHashes), servers, signer);
         }
+      } else if (options.includeBlobs) {
+        console.log(
+          colors.yellow(
+            "No blossom servers found for blob deletion: pass --servers to delete blobs.",
+          ),
+        );
       }
 
       // Close signer if it's a bunker

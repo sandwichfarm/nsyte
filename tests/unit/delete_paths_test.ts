@@ -10,6 +10,7 @@ import {
   planManifestPathRemoval,
   selectUnreferencedBlobHashes,
 } from "../../src/lib/manifest.ts";
+import { resolveBlobDeleteServers } from "../../src/commands/delete.ts";
 
 const manifest = {
   kind: 35128,
@@ -131,5 +132,37 @@ describe("selectUnreferencedBlobHashes", () => {
       selectUnreferencedBlobHashes(plan.removedPathTags, plan.remainingPathTags),
       ["h-shared"],
     );
+  });
+});
+
+describe("resolveBlobDeleteServers", () => {
+  const siteManifest = {
+    id: "0".repeat(64),
+    pubkey: "1".repeat(64),
+    created_at: 1,
+    kind: 15128,
+    content: "",
+    sig: "2".repeat(128),
+    tags: [["path", "/a.html", "a".repeat(64)], ["server", "https://manifest.example"]],
+  };
+
+  it("prefers --servers", () => {
+    assertEquals(
+      resolveBlobDeleteServers(" https://cli.example , ", ["https://config.example"], siteManifest),
+      ["https://cli.example"],
+    );
+  });
+
+  it("falls back to config servers", () => {
+    assertEquals(
+      resolveBlobDeleteServers(undefined, ["https://config.example"], siteManifest),
+      ["https://config.example"],
+    );
+  });
+
+  it("falls back to the manifest's server tags without a config", () => {
+    assertEquals(resolveBlobDeleteServers(undefined, undefined, siteManifest), [
+      "https://manifest.example/",
+    ]);
   });
 });

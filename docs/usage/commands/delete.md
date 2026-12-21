@@ -11,6 +11,12 @@ creates a NIP-09 delete event for the site manifest. With paths, it publishes
 an updated manifest without those files and leaves the rest of the site in
 place.
 
+`delete` does not need `.nsite/config.json`: sign with `--sec` or
+`--prompt-sec`, and pass `-y` when no terminal is attached. Relays come from
+`--relays`, the config, or nsyte's defaults, plus the key's outbox relays and
+the relays listed in the manifest. When a config exists, its relays, servers and
+`bunkerPubkey` are used as defaults.
+
 > **Note**: The `purge` and `prg` aliases still work but are deprecated.
 > Please use `delete` instead.
 
@@ -82,6 +88,12 @@ Preview delete events and blob counts without changing anything:
 nsyte delete --include-blobs --dry-run --dry-run-show-kinds 5
 ```
 
+Remove one file from a named site without a project config:
+
+```bash
+nsyte delete /old.html -d notes --sec "$NOSTR_SECRET" -y
+```
+
 Delete with custom relays and servers:
 
 ```bash
@@ -143,7 +155,9 @@ When paths are given:
 ## Blob Deletion
 
 When using `--include-blobs`, nsyte attempts to delete the actual blob files
-from blossom servers:
+from blossom servers. In every mode the servers come from `--servers`, then the
+project config, then the manifest's `server` tags; if none are found, blobs are
+left in place and nsyte says so.
 
 - **Batch deletion**: Signs batch delete auth tokens (up to 20 hashes per token)
 - **Best effort**: Some servers may not support deletion or may reject the
@@ -172,8 +186,11 @@ The delete command requires authentication to:
 
 Authentication options (in order of precedence):
 
-1. `--sec` command line option
-2. Bunker configured in the project (`bunkerPubkey`)
+1. `--sec` (or `--prompt-sec`) command line option
+2. Bunker configured in the project (`bunkerPubkey`), when a config exists
+
+The site owner is always the signing key: `delete` only removes sites and paths
+that key published.
 
 ## Safety Features
 
