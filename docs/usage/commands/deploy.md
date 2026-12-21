@@ -53,6 +53,8 @@ nsyte deploy <folder> [options]
   `medium`)
 - `--hashtree` — Publish a content-addressed Hashtree directory root
   (`["x", "<sha256>", "hashtree"]`) to Blossom instead of flat `path` tags (default: false)
+- `--auto-hashtree` — Switch to `--hashtree` without prompting, only when the site manifest exceeds
+  common relay limits. Use in CI (default: false)
 
 ### Large sites
 
@@ -61,7 +63,14 @@ events larger than 64 KiB or with more than 2000 tags (the strfry defaults), whi
 reaches at roughly 550 paths. When a deploy is above either limit and `--hashtree` was not passed,
 nsyte explains the problem and asks whether to deploy with Hashtree instead. With
 `--non-interactive` (or without a terminal) it prints the warning and continues with `path` tags.
-Passing `--hashtree` skips the check.
+
+- `--hashtree` always deploys with Hashtree and skips the check.
+- `--auto-hashtree` deploys with Hashtree only when the site is above a limit, without prompting.
+  Use it in CI so large sites escalate automatically and small sites keep `path` tags:
+
+```bash
+nsyte deploy ./dist --non-interactive --auto-hashtree --sec "$NBUNK_SECRET"
+```
 
 ## Examples
 

@@ -117,6 +117,8 @@ export interface DeployCommandOptions {
   scanLevel?: string;
   /** Publish a content-addressed Hashtree directory root instead of flat path tags */
   hashtree?: boolean;
+  /** Switch to Hashtree without prompting when the flat manifest exceeds common relay limits */
+  autoHashtree?: boolean;
   /** Override created_at timestamp for nostr events (from --created-at global option) */
   createdAt?: number;
 }
@@ -289,6 +291,11 @@ export function registerDeployCommand(): void {
       "Publish a content-addressed Hashtree directory root (x/hashtree) to Blossom instead of flat path tags.",
       { default: false },
     )
+    .option(
+      "--auto-hashtree",
+      "Switch to --hashtree without prompting when the site manifest exceeds common relay limits (for CI).",
+      { default: false },
+    )
     .action(async (options: DeployCommandOptions, folder: string) => {
       // Show deprecation notice if using upload alias
       const cmdName = Deno.args[0];
@@ -415,11 +422,16 @@ export async function deployCommand(
         const assessment = assessFlatManifest(config, options, manifestFiles);
         if (assessment.exceedsLimits) {
           console.error(colors.yellow(formatLargeSiteWarning(assessment)));
-          console.error(
-            colors.yellow(
-              "Run the deploy with --hashtree to publish a single directory root instead.",
-            ),
-          );
+          if (options.autoHashtree) {
+            options.hashtree = true;
+            console.error(colors.cyan("--auto-hashtree: previewing a Hashtree deploy."));
+          } else {
+            console.error(
+              colors.yellow(
+                "Pass --hashtree, or --auto-hashtree to switch only when needed, to publish a single directory root instead.",
+              ),
+            );
+          }
         }
       }
       const hashtreeBuilt = options.hashtree
@@ -1375,9 +1387,10 @@ function formatLargeSiteWarning(assessment: ManifestSizeAssessment): string {
 }
 
 /**
- * Warn when the flat manifest exceeds common relay limits, and in interactive
- * sessions offer to deploy with Hashtree instead. Accepting sets
- * `options.hashtree`, which the manifest publish step reads.
+ * Warn when the flat manifest exceeds common relay limits, then switch to
+ * Hashtree: automatically with --auto-hashtree, or after a prompt in
+ * interactive sessions. Switching sets `options.hashtree`, which the manifest
+ * publish step reads.
  */
 async function maybeOfferHashtree(
   state: DeploymentState,
@@ -1389,7 +1402,7 @@ async function maybeOfferHashtree(
   if (!assessment.exceedsLimits) return;
 
   const warning = formatLargeSiteWarning(assessment);
-  log.warn(warning);
+  log.debug(warning);
   statusDisplay.clear();
   console.log(colors.yellow(warning));
   console.log(
@@ -1399,8 +1412,18 @@ async function maybeOfferHashtree(
     ),
   );
 
+  if (options.autoHashtree) {
+    options.hashtree = true;
+    console.log(colors.cyan("--auto-hashtree: deploying with Hashtree."));
+    return;
+  }
+
   if (options.nonInteractive || !Deno.stdin.isTerminal()) {
-    console.log(colors.yellow("Continuing with path tags. Pass --hashtree to use Hashtree."));
+    console.log(
+      colors.yellow(
+        "Continuing with path tags. Pass --hashtree, or --auto-hashtree to switch only when needed.",
+      ),
+    );
     return;
   }
 

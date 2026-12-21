@@ -70,3 +70,10 @@ jobs:
             --servers ${{ env.SERVERS }} \
             --fallback "/index.html"
 ```
+
+### Large sites
+
+A site with many files (roughly 550 or more) produces a manifest above the limits many relays
+accept. Interactive deploys offer to switch to Hashtree; in CI nsyte only warns. Add
+`--auto-hashtree` to the deploy command to switch automatically when a site is that large. Small
+sites keep flat `path` tags. See [deploy](../usage/commands/deploy.md#large-sites).
