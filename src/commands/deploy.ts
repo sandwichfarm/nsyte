@@ -22,9 +22,11 @@ import { compareFiles, getLocalFiles, loadFileData } from "../lib/files.ts";
 import { createLogger, flushQueuedLogs, setProgressMode } from "../lib/logger.ts";
 import {
   buildManifestFileMappings,
+  createSiteManifestTemplate,
   findFallbackFile,
   NSITE_NAME_SITE_KIND,
 } from "../lib/manifest.ts";
+import { assessManifestSize, type ManifestSizeAssessment } from "../lib/manifest-size.ts";
 import { buildHashtreeDirectoryBlobs } from "../lib/hashtree.ts";
 import { isHashtreeOnlyManifest } from "../lib/manifest-files.ts";
 import { MessageCategory, MessageCollector } from "../lib/message-collector.ts";
@@ -409,6 +411,17 @@ export async function deployCommand(
       // path uses — guarantees dry-run and real runs emit identical manifests.
       const fallbackFileEntry = resolveFallbackFile(options, config, includedFiles);
       const manifestFiles = buildManifestFileMappings(includedFiles, [], fallbackFileEntry);
+      if (!options.hashtree) {
+        const assessment = assessFlatManifest(config, options, manifestFiles);
+        if (assessment.exceedsLimits) {
+          console.error(colors.yellow(formatLargeSiteWarning(assessment)));
+          console.error(
+            colors.yellow(
+              "Run the deploy with --hashtree to publish a single directory root instead.",
+            ),
+          );
+        }
+      }
       const hashtreeBuilt = options.hashtree
         ? await buildHashtreeDirectoryBlobs(manifestFiles)
         : undefined;
@@ -565,6 +578,12 @@ export async function deployCommand(
 
     // Find fallback file in scanned files if configured
     state.fallbackFileEntry = resolveFallbackFile(options, config, includedFiles);
+
+    // Offer Hashtree when the flat path-tag manifest is likely too big for relays.
+    // An explicit --hashtree already chose it, so there is nothing to ask.
+    if (!options.hashtree && includedFiles.length > 0) {
+      await maybeOfferHashtree(state as DeploymentState, includedFiles);
+    }
 
     const remoteFileEntries = await fetchRemoteFiles(state as DeploymentState, publisherPubkey);
     const { toTransfer, toDelete } = await compareAndPrepareFiles(
@@ -1323,6 +1342,78 @@ function resolveFallbackFile(
 
   log.info(`Found fallback file: ${found.path}`);
   return found;
+}
+
+/**
+ * Measure the flat (path-tag) manifest this deploy would publish, using the same
+ * template builder as the real publish, against common relay limits.
+ */
+function assessFlatManifest(
+  config: ProjectConfig,
+  options: DeployCommandOptions,
+  manifestFiles: ReturnType<typeof buildManifestFileMappings>,
+): ManifestSizeAssessment {
+  const template = createSiteManifestTemplate(
+    manifestFiles,
+    normalizeSiteIdentifier(config.id),
+    {
+      title: config.title,
+      description: config.description,
+      servers: options.servers?.split(",").filter((s) => s.trim()) || config.servers || [],
+      relays: (options.relays ? parseRelayInput(options.relays) : config.relays) || [],
+      source: config.source,
+    },
+    options.createdAt,
+  );
+  return assessManifestSize(template);
+}
+
+function formatLargeSiteWarning(assessment: ManifestSizeAssessment): string {
+  return `Your site has ${assessment.pathCount} paths: ${
+    assessment.reasons.join(" and ")
+  }, so it may be rejected by relays.`;
+}
+
+/**
+ * Warn when the flat manifest exceeds common relay limits, and in interactive
+ * sessions offer to deploy with Hashtree instead. Accepting sets
+ * `options.hashtree`, which the manifest publish step reads.
+ */
+async function maybeOfferHashtree(
+  state: DeploymentState,
+  includedFiles: FileEntry[],
+): Promise<void> {
+  const { options, config, statusDisplay } = state;
+  const manifestFiles = buildManifestFileMappings(includedFiles, [], state.fallbackFileEntry);
+  const assessment = assessFlatManifest(config, options, manifestFiles);
+  if (!assessment.exceedsLimits) return;
+
+  const warning = formatLargeSiteWarning(assessment);
+  log.warn(warning);
+  statusDisplay.clear();
+  console.log(colors.yellow(warning));
+  console.log(
+    colors.yellow(
+      "Hashtree publishes one content-addressed directory root instead of a tag per path, " +
+        "which keeps the event small. Gateways need Hashtree support to serve it.",
+    ),
+  );
+
+  if (options.nonInteractive || !Deno.stdin.isTerminal()) {
+    console.log(colors.yellow("Continuing with path tags. Pass --hashtree to use Hashtree."));
+    return;
+  }
+
+  const useHashtree = await Confirm.prompt({
+    message: "Deploy with Hashtree instead?",
+    default: true,
+  });
+  if (useHashtree) {
+    options.hashtree = true;
+    console.log(colors.cyan("Deploying with Hashtree."));
+  } else {
+    console.log(colors.yellow("Continuing with path tags."));
+  }
 }
 
 /**
