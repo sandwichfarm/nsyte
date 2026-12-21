@@ -14,7 +14,7 @@ import {
 } from "../lib/nostr.ts";
 import { resolvePubkey, resolveRelays } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
-import { resolveManifestPathTags } from "../lib/manifest-files.ts";
+import { resolveManifestPathTags, warnUnresolvedHashtree } from "../lib/manifest-files.ts";
 import { formatSectionHeader } from "../ui/formatters.ts";
 import { formatManifestIdWithAge } from "../ui/time-formatter.ts";
 import nsyte from "./root.ts";
@@ -259,9 +259,11 @@ export function registerDeleteCommand() {
         const blobServers = options.servers
           ? options.servers.split(",").map((s: string) => s.trim()).filter((s: string) => s)
           : (config.servers || []);
-        const { pathTags, treeBlobHashes } = await resolveManifestPathTags(manifest, {
-          servers: blobServers,
-        });
+        const { pathTags, treeBlobHashes, error: treeError } = await resolveManifestPathTags(
+          manifest,
+          { servers: blobServers },
+        );
+        warnUnresolvedHashtree(treeError);
         const fileCount = pathTags.length;
 
         console.log(
@@ -484,7 +486,11 @@ export function registerDeleteCommand() {
       );
 
       // Show what will be deleted
-      const { pathTags, treeBlobHashes } = await resolveManifestPathTags(manifest, { servers });
+      const { pathTags, treeBlobHashes, error: treeError } = await resolveManifestPathTags(
+        manifest,
+        { servers },
+      );
+      warnUnresolvedHashtree(treeError);
       const fileCount = pathTags.length;
 
       console.log(

@@ -543,16 +543,29 @@ function validateDecodedName(name: string | undefined): string {
 export async function resolveHashtreeDirectory(
   rootHash: string,
   fetchBlob: HashtreeBlobFetcher,
-  limits: { maxFiles?: number; maxDepth?: number } = {},
+  limits: { maxFiles?: number; maxDepth?: number; maxNodeVisits?: number } = {},
 ): Promise<ResolvedHashtreeSite> {
   const maxFiles = limits.maxFiles ?? 1_000_000;
   const maxDepth = limits.maxDepth ?? 64;
+  const maxNodeVisits = limits.maxNodeVisits ?? 100_000;
   hexTo32Bytes(rootHash);
 
   const files: HashtreeResolvedFile[] = [];
   const treeBlobHashes = new Set<string>();
+  // Identical subtrees share a hash; fetch and verify each node only once.
+  const nodeCache = new Map<string, Promise<HashtreeManifestNode>>();
+  let nodeVisits = 0;
 
-  async function loadNode(hash: string): Promise<HashtreeManifestNode> {
+  function loadNode(hash: string): Promise<HashtreeManifestNode> {
+    let node = nodeCache.get(hash);
+    if (!node) {
+      node = fetchAndVerifyNode(hash);
+      nodeCache.set(hash, node);
+    }
+    return node;
+  }
+
+  async function fetchAndVerifyNode(hash: string): Promise<HashtreeManifestNode> {
     const bytes = await fetchBlob(hash);
     if (!bytes) throw new Error(`Hashtree manifest blob ${hash} could not be fetched`);
     const actual = await sha256Hex(bytes);
@@ -565,6 +578,7 @@ export async function resolveHashtreeDirectory(
 
   async function walk(hash: string, prefix: string, depth: number): Promise<void> {
     if (depth > maxDepth) throw new Error("Hashtree directory nesting exceeds limit");
+    if (++nodeVisits > maxNodeVisits) throw new Error("Hashtree contains too many nodes");
     const node = await loadNode(hash);
     if (node.t === HASHTREE_LINK_FILE) {
       throw new Error("Chunked Hashtree file nodes (t = 1) are not supported as directories");

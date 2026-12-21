@@ -122,6 +122,54 @@ describe("Hashtree decoding and traversal", () => {
   });
 });
 
+async function sha(bytes: Uint8Array): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  return Array.from(digest, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+describe("Hashtree traversal limits", () => {
+  it("lists identical subtrees under each path but fetches them once", async () => {
+    const built = await buildHashtreeDirectoryBlobs([
+      { path: "/a/x.txt", sha256: hash(1), size: 1 },
+      { path: "/b/x.txt", sha256: hash(1), size: 1 },
+    ]);
+    const base = fetcherFor(built.blobs);
+    let fetches = 0;
+    const resolved = await resolveHashtreeDirectory(built.rootHash, (h) => {
+      fetches++;
+      return base(h);
+    });
+    assertEquals(resolved.files.map((f) => f.path), ["/a/x.txt", "/b/x.txt"]);
+    assertEquals(fetches, 2);
+  });
+
+  it("bounds traversal of exponentially repeated subtrees", async () => {
+    // Each level links to the same child directory many times.
+    const blobs: { sha256: string; bytes: Uint8Array }[] = [];
+    let child = encodeHashtreeManifest({ t: 2, l: [] });
+    let childHash = await sha(child);
+    blobs.push({ sha256: childHash, bytes: child });
+    for (let level = 0; level < 10; level++) {
+      child = encodeHashtreeManifest({
+        t: 2,
+        l: Array.from({ length: 20 }, (_, i) => ({
+          h: childHash,
+          n: `d${String(i).padStart(2, "0")}`,
+          s: 0,
+          t: 2 as const,
+        })),
+      });
+      childHash = await sha(child);
+      blobs.push({ sha256: childHash, bytes: child });
+    }
+    await assertRejects(
+      () => resolveHashtreeDirectory(childHash, fetcherFor(blobs), { maxNodeVisits: 1_000 }),
+      Error,
+      "too many nodes",
+    );
+  });
+});
+
 describe("resolveManifestFiles", () => {
   it("uses path tags when present", async () => {
     const event = toEvent(createSiteManifestTemplate(SITE_FILES, undefined, {}));
@@ -162,5 +210,17 @@ describe("resolveManifestFiles", () => {
       omitPaths: true,
     }));
     await assertRejects(() => resolveManifestFiles(event, { fetchBlob: fetcherFor([]) }));
+  });
+
+  it("falls back to the root blob for deletion when the tree is unreachable", async () => {
+    const built = await buildHashtreeDirectoryBlobs(SITE_FILES);
+    const event = toEvent(createSiteManifestTemplate(SITE_FILES, undefined, {
+      hashtreeRoot: built.rootHash,
+      omitPaths: true,
+    }));
+    const result = await resolveManifestPathTags(event, { fetchBlob: fetcherFor([]) });
+    assertEquals(result.pathTags, []);
+    assertEquals(result.treeBlobHashes, [built.rootHash]);
+    assertEquals(typeof result.error, "string");
   });
 });

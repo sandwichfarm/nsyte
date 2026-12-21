@@ -3,6 +3,7 @@
  * tags or only a Hashtree directory root (`["x", "<sha256>", "hashtree"]`).
  */
 
+import { colors } from "@cliffy/ansi/colors";
 import type { NostrEvent } from "applesauce-core/helpers";
 import { type HashtreeBlobFetcher, resolveHashtreeDirectory } from "./hashtree.ts";
 import { createLogger } from "./logger.ts";
@@ -17,6 +18,37 @@ import { getUserBlossomServers } from "./nostr.ts";
 const log = createLogger("manifest-files");
 
 const DEFAULT_BLOB_FETCH_TIMEOUT_MS = 15_000;
+/** Directory manifests are small (≤174 links); refuse anything implausibly large. */
+const MAX_HASHTREE_MANIFEST_BYTES = 4 * 1024 * 1024;
+
+async function readCappedBody(response: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = Number(response.headers.get("content-length") ?? "");
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.body) return new Uint8Array();
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > maxBytes) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
 
 export interface ResolvedManifestFiles {
   /** Site files (path, sha256 and, for Hashtree manifests, size). */
@@ -65,7 +97,9 @@ export function createBlossomBlobFetcher(
           log.debug(`Hashtree blob ${sha256} not available on ${server} (${response.status})`);
           continue;
         }
-        return new Uint8Array(await response.arrayBuffer());
+        const bytes = await readCappedBody(response, MAX_HASHTREE_MANIFEST_BYTES);
+        if (bytes) return bytes;
+        log.debug(`Hashtree blob ${sha256} on ${server} exceeds the manifest size limit`);
       } catch (error) {
         log.debug(`Failed to fetch Hashtree blob ${sha256} from ${server}: ${error}`);
       }
@@ -136,14 +170,37 @@ export async function resolveManifestFiles(
 export async function resolveManifestPathTags(
   manifest: NostrEvent,
   options: ResolveManifestFilesOptions = {},
-): Promise<{ pathTags: string[][]; treeBlobHashes: string[] }> {
+): Promise<{ pathTags: string[][]; treeBlobHashes: string[]; error?: string }> {
   const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
-  if (pathTags.length > 0 || !getManifestHashtreeRoot(manifest)) {
+  const rootHash = getManifestHashtreeRoot(manifest);
+  if (pathTags.length > 0 || !rootHash) {
     return { pathTags, treeBlobHashes: [] };
   }
-  const resolved = await resolveManifestFiles(manifest, options);
-  return {
-    pathTags: resolved.files.map((file) => ["path", file.path, file.sha256]),
-    treeBlobHashes: resolved.treeBlobHashes,
-  };
+  try {
+    const resolved = await resolveManifestFiles(manifest, options);
+    return {
+      pathTags: resolved.files.map((file) => ["path", file.path, file.sha256]),
+      treeBlobHashes: resolved.treeBlobHashes,
+    };
+  } catch (error) {
+    // Deleting a site must not depend on its tree still being fetchable:
+    // fall back to the root manifest blob and report what could not be enumerated.
+    return {
+      pathTags: [],
+      treeBlobHashes: [rootHash],
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** Prints a warning when a Hashtree site's files could not be enumerated for deletion. */
+export function warnUnresolvedHashtree(error: string | undefined): void {
+  if (!error) return;
+  log.warn(`Could not resolve Hashtree file list: ${error}`);
+  console.warn(
+    colors.yellow(
+      `⚠ Could not enumerate this site's Hashtree files (${error}).\n` +
+        "  Only the root directory manifest blob will be deleted; file blobs may remain on servers.",
+    ),
+  );
 }
