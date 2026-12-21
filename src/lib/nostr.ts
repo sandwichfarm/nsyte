@@ -261,6 +261,8 @@ export interface SiteManifestMetadata {
   servers?: string[];
   relays?: string[];
   source?: string;
+  hashtreeRoot?: string;
+  omitPaths?: boolean;
 }
 
 /**

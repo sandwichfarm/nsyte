@@ -25,6 +25,7 @@ import {
   findFallbackFile,
   NSITE_NAME_SITE_KIND,
 } from "../lib/manifest.ts";
+import { buildHashtreeDirectoryBlobs } from "../lib/hashtree.ts";
 import { MessageCategory, MessageCollector } from "../lib/message-collector.ts";
 import { publishMetadata } from "../lib/metadata/publisher.ts";
 import { getNbunkString, importFromNbunk, initiateNostrConnect } from "../lib/nip46.ts";
@@ -111,6 +112,8 @@ export interface DeployCommandOptions {
   skipSecretsScan: boolean;
   /** Secrets scan sensitivity level */
   scanLevel?: string;
+  /** Publish a content-addressed Hashtree directory root instead of flat path tags */
+  hashtree?: boolean;
   /** Override created_at timestamp for nostr events (from --created-at global option) */
   createdAt?: number;
 }
@@ -278,6 +281,11 @@ export function registerDeployCommand(): void {
       "Secrets scan sensitivity level (low, medium, high).",
       { default: "medium" },
     )
+    .option(
+      "--hashtree",
+      "Publish a content-addressed Hashtree directory root (x/hashtree) to Blossom instead of flat path tags.",
+      { default: false },
+    )
     .action(async (options: DeployCommandOptions, folder: string) => {
       // Show deprecation notice if using upload alias
       const cmdName = Deno.args[0];
@@ -400,6 +408,9 @@ export async function deployCommand(
       // path uses — guarantees dry-run and real runs emit identical manifests.
       const fallbackFileEntry = resolveFallbackFile(options, config, includedFiles);
       const manifestFiles = buildManifestFileMappings(includedFiles, [], fallbackFileEntry);
+      const hashtreeBuilt = options.hashtree
+        ? await buildHashtreeDirectoryBlobs(manifestFiles)
+        : undefined;
 
       // Collect event templates (no signing)
       const events = collectDeployEvents(config, manifestFiles, {
@@ -410,6 +421,8 @@ export async function deployCommand(
         handlerKinds: options.handlerKinds,
         servers: options.servers,
         relays: options.relays,
+        hashtreeRoot: hashtreeBuilt?.rootHash,
+        omitPaths: Boolean(options.hashtree),
       });
 
       // Parse --dry-run-show-kinds
@@ -1669,18 +1682,53 @@ async function publishSiteManifest(
     // Detect source URL (config > git remote auto-detect)
     const sourceUrl = await detectSourceUrl(config.source);
 
+    let hashtreeRoot: string | undefined;
+    if (options.hashtree) {
+      statusDisplay.update("Building and uploading Hashtree directory manifests...");
+      const builtTree = await buildHashtreeDirectoryBlobs(fileMappings);
+      const manifestBlobs: FileEntry[] = builtTree.blobs.map((blob) => ({
+        path: `/.hashtree/${blob.sha256}.bdir`,
+        sha256: blob.sha256,
+        data: blob.bytes,
+        size: blob.bytes.length,
+        contentType: blob.contentType,
+      }));
+      const treeUploads = await processUploads(
+        manifestBlobs,
+        state.targetDir,
+        state.resolvedServers,
+        signer,
+        resolvedRelays,
+        options.concurrency,
+        undefined,
+        options.force,
+      );
+      const failedTreeBlobs = treeUploads.filter((r) => !r.success);
+      if (failedTreeBlobs.length > 0) {
+        throw new Error(
+          `Failed to upload ${failedTreeBlobs.length}/${manifestBlobs.length} Hashtree manifest blob(s)`,
+        );
+      }
+      hashtreeRoot = builtTree.rootHash;
+    }
+
     const metadata = {
       title: config.title,
       description: config.description,
       servers: manifestServers, // Use config values for metadata (recommendations)
       relays: manifestRelays, // Use config values for metadata (recommendations)
       source: sourceUrl,
+      hashtreeRoot,
+      omitPaths: Boolean(options.hashtree),
     };
 
     // Display manifest event information before creating
     console.log(formatSectionHeader("Site Manifest Event (nostr)"));
     console.log(colors.cyan(`Creating site manifest event with:`));
     console.log(colors.cyan(`  Files: ${fileMappings.length}`));
+    if (hashtreeRoot) {
+      console.log(colors.cyan(`  Hashtree root: ${hashtreeRoot}`));
+    }
     console.log(colors.cyan(`  Relays: ${manifestRelays.length}`));
     console.log(colors.cyan(`  Servers: ${manifestServers.length}`));
     if (sourceUrl) {

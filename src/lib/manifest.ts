@@ -44,6 +44,7 @@ export function getManifestDescription(manifest: NostrEvent): string | undefined
 export interface FilePathMapping {
   path: string;
   sha256: string;
+  size?: number;
 }
 
 /** Minimal upload-response shape needed by manifest assembly. */
@@ -90,10 +91,12 @@ export function buildManifestFileMappings(
 
   for (const response of uploadResponses) {
     if (response.success) {
-      mappings.set(response.file.path, {
+      const entry: FilePathMapping = {
         path: response.file.path,
         sha256: response.file.sha256,
-      });
+      };
+      if (typeof response.file.size === "number") entry.size = response.file.size;
+      mappings.set(response.file.path, entry);
     }
   }
 
@@ -103,7 +106,9 @@ export function buildManifestFileMappings(
       (mapped) => normalizeManifestPath(mapped) === normalized,
     );
     if (!alreadyInMap) {
-      mappings.set(local.path, { path: local.path, sha256: local.sha256 });
+      const entry: FilePathMapping = { path: local.path, sha256: local.sha256 };
+      if (typeof local.size === "number") entry.size = local.size;
+      mappings.set(local.path, entry);
     }
   }
 
@@ -113,8 +118,11 @@ export function buildManifestFileMappings(
       (r) => r.success && normalizeManifestPath(r.file.path) === normalizedFallback,
     );
     const fallbackHash = fallbackUpload?.file.sha256 ?? fallbackFile.sha256;
+    const fallbackSize = fallbackUpload?.file.size ?? fallbackFile.size;
     if (fallbackHash) {
-      mappings.set("/404.html", { path: "/404.html", sha256: fallbackHash });
+      const entry: FilePathMapping = { path: "/404.html", sha256: fallbackHash };
+      if (typeof fallbackSize === "number") entry.size = fallbackSize;
+      mappings.set("/404.html", entry);
     }
   }
 
@@ -134,6 +142,15 @@ export function getManifestLineageOrigin(manifest: NostrEvent): string | undefin
 /** Returns the aggregate x tag value if present */
 export function getManifestAggregateHash(manifest: NostrEvent): string | undefined {
   return manifest.tags.find((tag) => tag[0] === "x" && tag[2] === "aggregate")?.[1];
+}
+
+/** Returns the Hashtree directory root hash if present (`["x", "<sha256>", "hashtree"]`) */
+export function getManifestHashtreeRoot(
+  manifest: Pick<NostrEvent, "tags">,
+): string | undefined {
+  const tag = manifest.tags.find((t) => t[0] === "x" && t[2] === "hashtree");
+  const hash = tag?.[1];
+  return hash && /^[0-9a-f]{64}$/.test(hash) ? hash : undefined;
 }
 
 /** Builds the canonical address string for a root or named site manifest */
@@ -189,7 +206,7 @@ export async function computeManifestAggregateHash(
  */
 export async function getOrComputeManifestAggregateTag(
   manifest: Pick<NostrEvent, "tags">,
-): Promise<["x", string, "aggregate"]> {
+): Promise<["x", string, "aggregate"] | ["x", string, "hashtree"]> {
   const aggregateTags = manifest.tags.filter((tag) => tag[0] === "x" && tag[2] === "aggregate");
 
   if (aggregateTags.length > 1) {
@@ -203,6 +220,21 @@ export async function getOrComputeManifestAggregateTag(
     }
 
     return ["x", hash, "aggregate"];
+  }
+
+  const hasPathTags = manifest.tags.some((tag) => tag[0] === "path");
+  if (!hasPathTags) {
+    const hashtreeTags = manifest.tags.filter((tag) => tag[0] === "x" && tag[2] === "hashtree");
+    if (hashtreeTags.length > 1) {
+      throw new Error("Manifest contains multiple hashtree x tags");
+    }
+    if (hashtreeTags.length === 1) {
+      const rootHash = getManifestHashtreeRoot(manifest);
+      if (!rootHash) {
+        throw new Error("Manifest hashtree x tag has an invalid hash value");
+      }
+      return ["x", rootHash, "hashtree"];
+    }
   }
 
   return ["x", await computeManifestAggregateHash(manifest), "aggregate"];
@@ -282,6 +314,13 @@ export async function createSnapshotTemplate(
   }
 
   tags.push(await getOrComputeManifestAggregateTag(sourceManifest));
+  const hashtreeRoot = getManifestHashtreeRoot(sourceManifest);
+  if (
+    hashtreeRoot &&
+    !tags.some((tag) => tag[0] === "x" && tag[2] === "hashtree")
+  ) {
+    tags.push(["x", hashtreeRoot, "hashtree"]);
+  }
   tags.push(["client", "nsyte"]);
 
   return {
@@ -317,6 +356,8 @@ export function createSiteManifestTemplate(
     servers?: string[];
     relays?: string[];
     source?: string;
+    hashtreeRoot?: string;
+    omitPaths?: boolean;
   },
   createdAt?: number,
 ): EventTemplate {
@@ -327,10 +368,16 @@ export function createSiteManifestTemplate(
     tags.push(["d", identifier]);
   }
 
-  // Add path tags for all files
-  for (const file of files) {
-    const normalizedPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
-    tags.push(["path", normalizedPath, file.sha256]);
+  // Add path tags unless publishing a Hashtree-only manifest
+  if (!(metadata?.omitPaths && metadata?.hashtreeRoot)) {
+    for (const file of files) {
+      const normalizedPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
+      tags.push(["path", normalizedPath, file.sha256]);
+    }
+  }
+
+  if (metadata?.hashtreeRoot) {
+    tags.push(["x", metadata.hashtreeRoot, "hashtree"]);
   }
 
   // Add optional server tags

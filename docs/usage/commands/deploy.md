@@ -61,6 +61,9 @@ nsyte deploy <folder> [options]
 - `--skip-secrets-scan` — Skip the pre-deploy secrets scan (default: false)
 - `--scan-level <level>` — Secrets scan sensitivity level: `low`, `medium`, or
   `high` (default: `medium`)
+- `--hashtree` — Publish a content-addressed Hashtree directory root
+  (`["x", "<sha256>", "hashtree"]`) to Blossom instead of flat `path` tags
+  (default: false)
 
 ## Examples
 
