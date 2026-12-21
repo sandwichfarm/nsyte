@@ -49,4 +49,19 @@ describe("formatPutSuccessOutput", () => {
     assertEquals(origins.has("https://b1.example"), true);
     assertEquals(origins.has("wss://r1.example"), true);
   });
+
+  it("prints share URLs when provided", () => {
+    const lines = formatPutSuccessOutput({
+      siteType: "root site",
+      localFile: "./page.html",
+      remotePath: "/page.html",
+      blobHash: "abc123",
+      manifestId: "event123",
+      successfulServers: [],
+      successfulRelays: [],
+      urls: ["https://npub1example.nsite.lol/page.html"],
+    });
+
+    assertEquals(urlOrigins(lines).has("https://npub1example.nsite.lol"), true);
+  });
 });

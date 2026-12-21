@@ -41,6 +41,8 @@ for relays without working NIP-77 support. Repeated syncs reuse events loaded in
 | See what is published                  | `nsyte list` (file tree) / `nsyte status` (propagation)                              |
 | Fetch one published file               | `nsyte get /index.html`                                                              |
 | Replace one published file             | `nsyte put ./dist/index.html /index.html`                                            |
+| Create an empty site for `put`         | `nsyte create -d notes` (see the `nsyte-share` skill)                                |
+| Share one file publicly, no config     | see the `nsyte-share` skill                                                          |
 | List all sites for a pubkey            | `nsyte sites`                                                                        |
 | Preview locally                        | `nsyte serve -d ./dist` / `nsyte run`                                                |
 | Diagnose a broken site                 | `nsyte debug [npub]`                                                                 |
@@ -462,13 +464,17 @@ nsyte get /index.html          # print one published file to stdout
 nsyte get assets/logo.svg -o ./logo.svg
 nsyte put ./dist/about.html /about.html   # upload one file and republish the manifest
 nsyte put ./logo.svg assets/              # directory-style path → basename appended
+nsyte create -d notes                     # empty named site that put can add files to
 nsyte download -o ./backup     # download the whole site
 nsyte browse                   # interactive TUI (requires a TTY)
 ```
 
 Most of these accept `-p, --pubkey <npub|hex|name@domain>` to inspect someone else's site,
 `-d, --name <id>` for named sites (`put` uses `-n, --name`), `-r, --relays`, and
-`--use-fallback-relays`. `put` requires an existing manifest — deploy at least once first.
+`--use-fallback-relays`. `put` requires an existing manifest — run `deploy` or `create` first;
+`create` refuses to overwrite an existing manifest. `get`, `put`, and `create` work without
+`.nsite/config.json` (sign with `--sec "$VAR"` or `--prompt-sec`); `put` and `create` print the
+public gateway URL. For sharing single files without a project, use the `nsyte-share` skill.
 
 ---
 
@@ -578,6 +584,7 @@ checklist, troubleshooting — lives in the companion **`nsyte-ci`** skill. The 
 | `nsyte sites`                          | List root + named sites for a pubkey                               |
 | `nsyte get <remote-path>`              | Download one published file (stdout or `-o`)                       |
 | `nsyte put <local-file> <remote-path>` | Upload one file and update the manifest                            |
+| `nsyte create`                         | Publish an empty site manifest for `put` to add files to           |
 | `nsyte download`                       | Download the whole site (alias: `dl`)                              |
 | `nsyte snapshot`                       | Publish an immutable kind 5128 snapshot                            |
 | `nsyte announce`                       | Publish NIP-89 handler/recommendation events (alias: `annc`)       |

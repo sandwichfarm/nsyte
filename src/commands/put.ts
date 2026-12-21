@@ -2,10 +2,11 @@ import { colors } from "@cliffy/ansi/colors";
 import { basename, extname, isAbsolute, resolve } from "@std/path";
 import { contentType } from "@std/media-types";
 import { encodeHex } from "@std/encoding/hex";
-import type { NostrEvent } from "applesauce-core/helpers";
+import { type NostrEvent, relaySet } from "applesauce-core/helpers";
 import type { NostrEventTemplate } from "../lib/nostr.ts";
 import nsyte from "./root.ts";
 import { readProjectFile } from "../lib/config.ts";
+import { NSYTE_BROADCAST_RELAYS } from "../lib/constants.ts";
 import { createSigner } from "../lib/auth/signer-factory.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
@@ -14,13 +15,16 @@ import { createLogger } from "../lib/logger.ts";
 import { getManifestServers } from "../lib/manifest.ts";
 import { getUserBlossomServers, publishEventsToRelaysDetailed } from "../lib/nostr.ts";
 import { processUploads } from "../lib/upload.ts";
-import { resolveRelays } from "../lib/resolver-utils.ts";
+import { parseCommaSeparated, resolveRelays } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
+import { buildSiteGatewayUrls } from "../lib/site-url.ts";
 
 const log = createLogger("put");
 
 interface PutCommandOptions {
   name?: string;
+  relays?: string;
+  servers?: string;
   sec?: string;
   promptSec?: boolean;
   config?: string;
@@ -98,7 +102,12 @@ async function loadLocalFileForPut(localFilePath: string, remotePath: string) {
 async function resolvePutServers(
   manifest: NostrEvent,
   pubkey: string,
+  cliServers: string[],
 ): Promise<string[]> {
+  if (cliServers.length > 0) {
+    return cliServers;
+  }
+
   const manifestServers = getManifestServers(manifest).map((url) => url.toString());
   if (manifestServers.length > 0) {
     return manifestServers;
@@ -115,6 +124,8 @@ export interface PutSuccessOutput {
   manifestId: string;
   successfulServers: string[];
   successfulRelays: string[];
+  /** Public gateway URLs for the uploaded file */
+  urls?: string[];
 }
 
 export function formatPutSuccessOutput(result: PutSuccessOutput): string[] {
@@ -131,6 +142,7 @@ export function formatPutSuccessOutput(result: PutSuccessOutput): string[] {
     colors.gray(
       `Relays: ${result.successfulRelays.length > 0 ? result.successfulRelays.join(", ") : "none"}`,
     ),
+    ...(result.urls ?? []).map((url) => colors.blue(`URL: ${url}`)),
   ];
 }
 
@@ -152,6 +164,14 @@ export function registerPutCommand(): void {
       "The site identifier for named sites (kind 35128). If not provided, updates the root site (kind 15128).",
     )
     .option(
+      "-r, --relays <relays:string>",
+      "Relays used to find the site manifest (comma separated). The updated manifest is published to these, the manifest's relays, and your outbox relays.",
+    )
+    .option(
+      "-s, --servers <servers:string>",
+      "Blossom servers to upload to (comma separated). Defaults to the manifest's servers, then your Blossom server list.",
+    )
+    .option(
       "--dry-run",
       "Preview the upload and manifest update without uploading or publishing.",
       {
@@ -165,22 +185,21 @@ export function registerPutCommand(): void {
     )
     .action(async (options: PutCommandOptions, localFile: string, remotePath: string) => {
       try {
+        // The project config is optional: without one, sign with --sec / --prompt-sec
+        // and discover relays and servers from the existing manifest and the user's lists.
         const config = readProjectFile(options.config);
-        if (!config) {
-          throw new Error("No .nsite/config.json found. Run 'nsyte init' first.");
-        }
 
-        await resolvePromptSec(options, config.bunkerPubkey);
+        await resolvePromptSec(options, config?.bunkerPubkey);
 
         const signerResult = await createSigner({
           sec: options.sec,
-          bunkerPubkey: config.bunkerPubkey,
+          bunkerPubkey: config?.bunkerPubkey,
         });
         if ("error" in signerResult) {
           throw new Error(signerResult.error);
         }
 
-        const relays = resolveRelays({}, config, true);
+        const relays = resolveRelays({ relays: options.relays }, config, true);
         const siteType = options.name ? `named site \"${options.name}\"` : "root site";
         const trustedManifest = await fetchTrustedSiteManifestEvent(
           relays,
@@ -189,7 +208,10 @@ export function registerPutCommand(): void {
         );
 
         if (!trustedManifest.event) {
-          throw new Error(`No existing manifest found for ${siteType}.`);
+          const createHint = options.name ? `nsyte create -d ${options.name}` : "nsyte create";
+          throw new Error(
+            `No existing manifest found for ${siteType}. Create it first with '${createHint}' or 'nsyte deploy'.`,
+          );
         }
 
         const finalRemotePath = resolvePutRemotePath(localFile, remotePath);
@@ -224,9 +246,15 @@ export function registerPutCommand(): void {
           return;
         }
 
-        const servers = await resolvePutServers(trustedManifest.event, signerResult.pubkey);
+        const servers = await resolvePutServers(
+          trustedManifest.event,
+          signerResult.pubkey,
+          parseCommaSeparated(options.servers),
+        );
         if (servers.length === 0) {
-          throw new Error("No upload servers found in the manifest or your Blossom server list.");
+          throw new Error(
+            "No upload servers found in --servers, the manifest, or your Blossom server list.",
+          );
         }
 
         const uploadResponses = await processUploads(
@@ -252,7 +280,14 @@ export function registerPutCommand(): void {
           ),
         );
 
-        const publishResult = await publishEventsToRelaysDetailed(trustedManifest.relays, [
+        // Without explicit, configured, or manifest relays, also reach nsyte's broadcast
+        // relays so gateways can find the update.
+        const hasPinnedRelays = options.relays !== undefined || (config?.relays?.length ?? 0) > 0 ||
+          trustedManifest.manifestRelays.length > 0;
+        const publishRelays = hasPinnedRelays
+          ? trustedManifest.relays
+          : relaySet(trustedManifest.relays, NSYTE_BROADCAST_RELAYS);
+        const publishResult = await publishEventsToRelaysDetailed(publishRelays, [
           updatedManifest,
         ]);
         const eventResult = publishResult.eventResults[0];
@@ -276,6 +311,12 @@ export function registerPutCommand(): void {
             manifestId: updatedManifest.id,
             successfulServers,
             successfulRelays,
+            urls: buildSiteGatewayUrls(
+              signerResult.pubkey,
+              options.name,
+              config?.gatewayHostnames,
+              finalRemotePath,
+            ),
           })
         ) {
           console.log(line);
