@@ -10,7 +10,7 @@ Cursor, OpenCode, Copilot, Gemini CLI, and others). A skill is a `SKILL.md` file
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [`nsyte`](nsyte/SKILL.md)             | Installing nsyte, project setup, `.nsite/config.json`, auth (NIP-46 / nsec / nbunksec), deploying, inspecting and updating sites, snapshots, dry runs, secrets scanning, delete/undeploy, troubleshooting                                |
 | [`nsyte-ci`](nsyte-ci/SKILL.md)       | Deploying from pipelines: `nsyte ci` credentials, the `sandwichfarm/nsite-action` GitHub Action (inputs, defaults, traps), pinned-binary pipelines for GitHub Actions / GitLab CI / other runners, release snapshots, CI troubleshooting |
-| [`nsyte-share`](nsyte-share/SKILL.md) | Config-less single-file publishing: `create` an empty named site, `put` one file and hand back its public URL, `get` one file from any nsite, verification and traps                                                                     |
+| [`nsyte-files`](nsyte-files/SKILL.md) | Config-less management of single files on an nsite: `create` a site, `put` a file and hand back its public URL, `ls` / `get` files, `delete` paths, signing with `--sec` or a stored `--bunker`, verification and traps                  |
 
 ## Install
 
@@ -25,7 +25,7 @@ Options:
 ```bash
 npx skills add sandwichfarm/nsyte --skill nsyte          # pick one skill explicitly
 npx skills add sandwichfarm/nsyte --skill nsyte-ci       # only the CI/CD skill
-npx skills add sandwichfarm/nsyte --skill nsyte-share    # only single-file sharing
+npx skills add sandwichfarm/nsyte --skill nsyte-files    # only single-file management
 npx skills add sandwichfarm/nsyte -a claude-code -a codex # target specific agents
 npx skills add sandwichfarm/nsyte -g                      # install for the user, not just this project
 npx skills add sandwichfarm/nsyte -y                      # skip prompts (CI / scripts)
@@ -36,19 +36,19 @@ Browse the listing at <https://skills.sh/sandwichfarm/nsyte>.
 
 ### Manual install
 
-Copy each skill directory you want into your agent's skills directory. `nsyte-ci` and `nsyte-share`
-are optional — take `nsyte-ci` if the agent will work on pipelines, and `nsyte-share` if it will
-publish single files at public links:
+Copy each skill directory you want into your agent's skills directory. `nsyte-ci` and `nsyte-files`
+are optional — take `nsyte-ci` if the agent will work on pipelines, and `nsyte-files` if it will
+manage single files on nsites:
 
 ```bash
 # Claude Code (project)
-mkdir -p .claude/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-share .claude/skills/
+mkdir -p .claude/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-files .claude/skills/
 
 # Claude Code (user-wide)
-mkdir -p ~/.claude/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-share ~/.claude/skills/
+mkdir -p ~/.claude/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-files ~/.claude/skills/
 
 # Agent-neutral location read by many agents
-mkdir -p .agents/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-share .agents/skills/
+mkdir -p .agents/skills && cp -r skills/nsyte skills/nsyte-ci skills/nsyte-files .agents/skills/
 ```
 
 ## Layout
@@ -63,8 +63,8 @@ skills/
 │       └── config.schema.json    # copy of src/schemas/config.schema.json
 ├── nsyte-ci/
 │   └── SKILL.md                  # companion skill: CI/CD and nsite-action
-└── nsyte-share/
-    └── SKILL.md                  # companion skill: config-less create / put / get of single files
+└── nsyte-files/
+    └── SKILL.md                  # companion skill: config-less create / put / get / ls / delete of files
 ```
 
 `SKILL.md` follows the [Agent Skills](https://agentskills.io) format: `name` and `description` are
@@ -78,7 +78,7 @@ The skill is checked by the doc-drift gate (`deno task check-doc-drift`, also ru
 - every command in `src/commands/` must be mentioned in `skills/nsyte/SKILL.md`;
 - every `--flag` the skill mentions must exist in source;
 - `skills/nsyte/assets/config.schema.json` must be identical to `src/schemas/config.schema.json`;
-- every other `skills/*/SKILL.md` (companion skills such as `nsyte-ci` and `nsyte-share`) must only
+- every other `skills/*/SKILL.md` (companion skills such as `nsyte-ci` and `nsyte-files`) must only
   mention real `--flags` — they are not required to cover every command.
 
 When you add or rename a command or flag, update `SKILL.md` in the same PR. When

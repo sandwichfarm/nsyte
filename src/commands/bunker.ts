@@ -186,9 +186,8 @@ export async function listBunkers(): Promise<void> {
       try {
         const info = decodeBunkerInfo(nbunkString);
         console.log(`- ${colors.green(displayName)}`);
-        if (displayName !== pubkey) {
-          console.log(`  ${colors.gray(`Pubkey: ${pubkey.slice(0, 16)}...${pubkey.slice(-8)}`)}`);
-        }
+        // The full npub is public and is what --bunker accepts.
+        console.log(`  ${colors.gray(`npub: ${npubEncode(pubkey)}`)}`);
         console.log(`  Relays: ${info.relays.join(", ")}`);
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);

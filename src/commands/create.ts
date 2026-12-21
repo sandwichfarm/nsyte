@@ -27,6 +27,8 @@ interface CreateCommandOptions {
   description?: string;
   sec?: string;
   promptSec?: boolean;
+  /** Stored bunker to sign with (hex pubkey, npub, or NIP-05) */
+  bunker?: string;
   config?: string;
   /** Override created_at timestamp for nostr events (from --created-at global option) */
   createdAt?: number;
@@ -71,6 +73,10 @@ export function registerCreateCommand(): void {
     .option(
       "--prompt-sec",
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
+    )
+    .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
     )
     .option(
       "-d, --name <name:string>",
@@ -118,6 +124,7 @@ export function registerCreateCommand(): void {
 
         const signerResult = await createSigner({
           sec: options.sec,
+          bunker: options.bunker,
           bunkerPubkey: config?.bunkerPubkey,
         });
         if ("error" in signerResult) {
@@ -129,7 +136,7 @@ export function registerCreateCommand(): void {
         const lookupRelays = resolveRelays({ relays: options.relays }, config, true);
         const existing = await fetchTrustedSiteManifestEvent(lookupRelays, pubkey, siteId);
         if (existing.event) {
-          const putHint = siteId ? ` -n ${siteId}` : "";
+          const putHint = siteId ? ` -d ${siteId}` : "";
           throw new Error(
             `A manifest already exists for ${siteType}. Add files with 'nsyte put <local-file> <remote-path>${putHint}'.`,
           );

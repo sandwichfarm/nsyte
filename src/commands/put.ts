@@ -12,7 +12,7 @@ import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
 import { handleDryRunOutput, parseDryRunShowKinds } from "../lib/dry-run/mod.ts";
 import { createLogger } from "../lib/logger.ts";
-import { getManifestServers } from "../lib/manifest.ts";
+import { getManifestServers, normalizeSitePath } from "../lib/manifest.ts";
 import { getUserBlossomServers, publishEventsToRelaysDetailed } from "../lib/nostr.ts";
 import { processUploads } from "../lib/upload.ts";
 import { parseCommaSeparated, resolveRelays } from "../lib/resolver-utils.ts";
@@ -35,12 +35,6 @@ interface PutCommandOptions {
   dryRun?: boolean;
   dryRunOutput?: string;
   dryRunShowKinds?: string;
-}
-
-function normalizeSitePath(path: string): string {
-  const normalized = path.trim().replace(/\\+/g, "/");
-  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return withLeadingSlash.replace(/\/+/g, "/");
 }
 
 export function resolvePutRemotePath(localFilePath: string, remotePath: string): string {
@@ -166,7 +160,7 @@ export function registerPutCommand(): void {
       "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
     )
     .option(
-      "-n, --name <name:string>",
+      "-n, -d, --name <name:string>",
       "The site identifier for named sites (kind 35128). If not provided, updates the root site (kind 15128).",
     )
     .option(

@@ -41,8 +41,8 @@ for relays without working NIP-77 support. Repeated syncs reuse events loaded in
 | See what is published                  | `nsyte list` (file tree) / `nsyte status` (propagation)                              |
 | Fetch one published file               | `nsyte get /index.html`                                                              |
 | Replace one published file             | `nsyte put ./dist/index.html /index.html`                                            |
-| Create an empty site for `put`         | `nsyte create -d notes` (see the `nsyte-share` skill)                                |
-| Share one file publicly, no config     | see the `nsyte-share` skill                                                          |
+| Create an empty site for `put`         | `nsyte create -d notes` (see the `nsyte-files` skill)                                |
+| Manage single files, no config         | see the `nsyte-files` skill                                                          |
 | List all sites for a pubkey            | `nsyte sites`                                                                        |
 | Preview locally                        | `nsyte serve -d ./dist` / `nsyte run`                                                |
 | Diagnose a broken site                 | `nsyte debug [npub]`                                                                 |
@@ -481,7 +481,7 @@ Most of these accept `-p, --pubkey <npub|hex|name@domain>` to inspect someone el
 `--use-fallback-relays`. `put` requires an existing manifest — run `deploy` or `create` first;
 `create` refuses to overwrite an existing manifest. `get`, `put`, and `create` work without
 `.nsite/config.json` (sign with `--sec "$VAR"` or `--prompt-sec`); `put` and `create` print the
-public gateway URL. For sharing single files without a project, use the `nsyte-share` skill.
+public gateway URL. For managing single files without a project, use the `nsyte-files` skill.
 
 ---
 

@@ -38,8 +38,8 @@ nsyte put <local-file> <remote-path> [options]
 - `--bunker <pubkey>` — Sign with a stored bunker (hex pubkey, npub, or NIP-05; see
   `nsyte bunker list`) instead of the bunker in `.nsite/config.json`. Cannot be combined with
   `--sec` or `--prompt-sec`
-- `-n, --name <name>` — The site identifier for named sites (kind 35128). If not provided, updates
-  the root site (kind 15128)
+- `-n, -d, --name <name>` — The site identifier for named sites (kind 35128). If not provided,
+  updates the root site (kind 15128). `-d` matches `create`, `get`, `ls` and `delete`
 - `-r, --relays <relays>` — Relays used to find the site manifest (comma separated). The updated
   manifest is published to these, the manifest's relays, and your outbox relays
 - `-s, --servers <servers>` — Blossom servers to upload to (comma separated). Defaults to the

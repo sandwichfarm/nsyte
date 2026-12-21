@@ -9,9 +9,9 @@ Publish an empty site manifest for the root site or a named site, so single file
 with [`put`](put.md). `create` refuses to run when a manifest already exists for that site, and
 `put` refuses to run when none exists, so a site is never created or overwritten by accident.
 
-`create` does not need `.nsite/config.json`: pass the signing key with `--sec` or `--prompt-sec`.
-When a config exists, its `relays`, `servers`, `bunkerPubkey`, and `gatewayHostnames` are used as
-defaults.
+`create` does not need `.nsite/config.json`: pass the signing key with `--sec` or `--prompt-sec`, or
+pick a stored bunker with `--bunker`. When a config exists, its `relays`, `servers`, `bunkerPubkey`,
+and `gatewayHostnames` are used as defaults.
 
 The manifest records the `--servers` you pass as `server` tags, which `put` uploads to later.
 Without `--servers`, the key must already have a Blossom server list (kind 10063); `put` then
@@ -30,6 +30,9 @@ nsyte create [options]
   64-char hex)
 - `--prompt-sec` — Prompt for the signing secret at runtime instead of `--sec` (keeps it out of
   shell history)
+- `--bunker <pubkey>` — Sign with a stored bunker (hex pubkey, npub, or NIP-05; see
+  `nsyte bunker list`) instead of the bunker in `.nsite/config.json`. Cannot be combined with
+  `--sec` or `--prompt-sec`
 - `-d, --name <name>` — The site identifier for a named site (kind 35128): 1–13 characters of `a-z`,
   `0-9`, and `-`, not ending in `-`. If not provided, creates the root site (kind 15128)
 - `-r, --relays <relays>` — Relays to publish the manifest to and record in it (comma separated)
@@ -54,7 +57,7 @@ Create a named site with no project config and add one page to it:
 
 ```bash
 nsyte create -d notes --sec "$NOSTR_SECRET" -s https://blossom.example.com
-nsyte put ./report.html /index.html -n notes --sec "$NOSTR_SECRET"
+nsyte put ./report.html /index.html -d notes --sec "$NOSTR_SECRET"
 ```
 
 Preview the manifest that would be published:
