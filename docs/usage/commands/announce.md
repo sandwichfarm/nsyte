@@ -25,6 +25,9 @@ nsyte announce [options]
   bunker:// URL, or 64-char hex)
 - `--prompt-sec` — Prompt for the signing secret at runtime instead of
   `--sec` (keeps it out of shell history)
+- `--bunker <pubkey>` — Sign with a stored bunker (hex pubkey, npub, or
+  NIP-05; see `nsyte bunker list`) instead of the bunker in
+  `.nsite/config.json`. Cannot be combined with `--sec` or `--prompt-sec`
 - `--dry-run` — Preview what would be announced without publishing (default:
   false)
 - `--dry-run-output <dir>` — Directory to write dry-run event JSON files

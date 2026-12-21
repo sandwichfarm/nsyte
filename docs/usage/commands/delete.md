@@ -29,6 +29,9 @@ nsyte delete [options]
   bunker://, hex)
 - `--prompt-sec` — Prompt for the signing secret at runtime instead of
   `--sec` (keeps it out of shell history)
+- `--bunker <pubkey>` — Sign with a stored bunker (hex pubkey, npub, or
+  NIP-05; see `nsyte bunker list`) instead of the bunker in
+  `.nsite/config.json`. Cannot be combined with `--sec` or `--prompt-sec`
 - `-d, --name <name>` — Site identifier for named sites. If not provided,
   deletes root site
 - `--dry-run` — Preview delete events without publishing or deleting blobs

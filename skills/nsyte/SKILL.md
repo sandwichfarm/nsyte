@@ -332,15 +332,22 @@ Every command that signs events accepts:
 - `--sec "$VAR"` — read the credential from an environment variable. Accepts an `nsec`, an
   `nbunksec`, a `bunker://` URL, or a 64-char hex key (auto-detected). Only for CI and scripts;
   never place a literal credential in the argument.
+- `--bunker <pubkey>` — sign with a bunker already stored by `nsyte bunker connect` / `import`,
+  selected by hex pubkey, `npub`, or NIP-05 (`nsyte bunker list` shows them). Needs no
+  `.nsite/config.json` `bunkerPubkey` and no credential on the command line, so it works with
+  `deploy --no-config --non-interactive`. Applies to that one invocation only; the config is not
+  changed. Cannot be combined with `--sec` / `--prompt-sec`.
 
 ### Resolution order
 
 1. `--prompt-sec` / `--sec` (highest priority)
-2. Stored bunker: `bunkerPubkey` in `.nsite/config.json` + credential in the secrets backend
-3. Otherwise nsyte errors (`--non-interactive`) or prompts (interactive)
+2. `--bunker <pubkey>`: the named stored bunker (errors if none is stored for that pubkey; it never
+   falls back to the configured bunker)
+3. Stored bunker: `bunkerPubkey` in `.nsite/config.json` + credential in the secrets backend
+4. Otherwise nsyte errors (`--non-interactive`) or prompts (interactive)
 
-For day-to-day use, prefer a stored bunker (option 2): the agent then never touches a credential at
-all — it runs `nsyte deploy` and the signer app approves each request.
+For day-to-day use, prefer a stored bunker (option 2 or 3): the agent then never touches a
+credential at all — it runs `nsyte deploy` and the signer app approves each request.
 
 ### NIP-46 bunker (recommended for humans)
 

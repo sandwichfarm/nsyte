@@ -110,6 +110,10 @@ export function registerUndeployCommand() {
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
     )
     .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
+    )
+    .option(
       "-d, --name <name:string>",
       "The site identifier for named sites (kind 35128). If not provided, undeploys root site (kind 15128).",
     )
@@ -140,6 +144,7 @@ export function registerUndeployCommand() {
       // Initialize signer
       const signerResult = await createSigner({
         sec: options.sec,
+        bunker: options.bunker,
         bunkerPubkey: config?.bunkerPubkey,
       });
 
