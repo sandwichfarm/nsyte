@@ -537,6 +537,7 @@ nsyte delete --dry-run                 # preview the NIP-09 delete event
 nsyte delete                           # delete the manifest from relays (prompts y/N)
 nsyte delete --include-blobs           # also delete blobs from Blossom servers
 nsyte delete -d blog -y                # named site, skip confirmation (CI only)
+nsyte delete /old.html -d blog         # remove one path (republishes manifest without it)
 
 nsyte undeploy --dry-run
 nsyte undeploy                         # delete ALL blobs + manifest; type-to-confirm
@@ -544,7 +545,9 @@ nsyte undeploy -d blog --yes --sec "$NBUNK_SECRET"
 ```
 
 `delete` (aliases `purge`, `prg` — deprecated) is selective; `undeploy` always removes blobs and the
-manifest. Relays may not honor delete requests; treat deletion as best-effort.
+manifest. Given paths, `delete` keeps the site and only drops those files (missing paths abort;
+`--include-blobs` then deletes only blobs no remaining path uses). Relays may not honor delete
+requests; treat deletion as best-effort.
 
 ---
 
@@ -585,7 +588,7 @@ checklist, troubleshooting — lives in the companion **`nsyte-ci`** skill. The 
 | `nsyte serve`                          | Serve local files over HTTP (alias: `srv`)                         |
 | `nsyte run [npub\|naddr]`              | Local nsite resolver with `*.localhost` subdomains (alias: `rn`)   |
 | `nsyte debug [npub]`                   | Diagnose relays, servers, manifest, and blob integrity             |
-| `nsyte delete`                         | Remove the manifest (and optionally blobs); aliases `purge`, `prg` |
+| `nsyte delete [paths...]`              | Delete a site or only given paths (+blobs); aliases `purge`, `prg` |
 | `nsyte undeploy`                       | Remove all blobs and the manifest                                  |
 | `nsyte ci [bunker-url]`                | Generate an `nbunksec` for CI (printed once)                       |
 | `nsyte bunker <subcommand>`            | Manage NIP-46 bunkers                                              |

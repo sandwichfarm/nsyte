@@ -3,7 +3,7 @@ import { Confirm } from "@cliffy/prompt";
 import { encodeBase64 } from "@std/encoding/base64";
 import { createSigner } from "../lib/auth/signer-factory.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
-import { readProjectFile } from "../lib/config.ts";
+import { type ProjectConfig, readProjectFile } from "../lib/config.ts";
 import { handleDryRunOutput, parseDryRunShowKinds } from "../lib/dry-run/mod.ts";
 import { createLogger } from "../lib/logger.ts";
 import {
@@ -11,7 +11,14 @@ import {
   createDeleteEventTemplate,
   getUserDisplayName,
   publishEventsToRelays,
+  publishEventsToRelaysDetailed,
 } from "../lib/nostr.ts";
+import {
+  buildManifestWithoutPathsTemplate,
+  getManifestServers,
+  normalizeSitePath,
+  selectUnreferencedBlobHashes,
+} from "../lib/manifest.ts";
 import { resolvePubkey, resolveRelays } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
 import { formatSectionHeader } from "../ui/formatters.ts";
@@ -22,7 +29,7 @@ const log = createLogger("delete");
 
 import type { NostrEvent } from "applesauce-core/helpers";
 import type { ISigner } from "applesauce-signers";
-import { handleError } from "../lib/error-utils.ts";
+import { getErrorMessage, handleError } from "../lib/error-utils.ts";
 
 const DELETE_AUTH_BATCH_SIZE = 20;
 
@@ -136,6 +143,273 @@ async function buildDeleteAuthMap(
 }
 
 /**
+ * Delete blobs from each Blossom server with batch-signed BUD-04 auth, printing progress and a
+ * summary. Best effort: failures are reported, not thrown.
+ */
+async function deleteBlobsFromServers(
+  hashes: string[],
+  servers: string[],
+  signer: ISigner,
+): Promise<{ deletedCount: number; failedCount: number }> {
+  let deletedCount = 0;
+  let failedCount = 0;
+
+  // Pre-sign batch delete auth tokens before the server loop so we
+  // only need ceil(n / DELETE_AUTH_BATCH_SIZE) signer calls total.
+  const deleteAuthMap = await buildDeleteAuthMap(hashes, signer);
+
+  for (const server of servers) {
+    console.log(colors.cyan(`\nDeleting from ${server}...`));
+
+    for (const hash of hashes) {
+      try {
+        const authHeader = deleteAuthMap.get(hash)!;
+
+        const response = await fetch(`${server}/${hash}`, {
+          method: "DELETE",
+          headers: {
+            "Authorization": authHeader,
+          },
+        });
+
+        if (response.ok) {
+          deletedCount++;
+          console.log(colors.green(`  ✓ Deleted ${hash.substring(0, 8)}...`));
+        } else if (response.status === 404) {
+          console.log(colors.dim(`  - Not found ${hash.substring(0, 8)}...`));
+        } else {
+          failedCount++;
+          const errorText = await response.text().catch(() => "");
+          console.log(
+            colors.red(
+              `  ✗ Failed to delete ${hash.substring(0, 8)}... (${response.status}${
+                errorText ? `: ${errorText}` : ""
+              })`,
+            ),
+          );
+        }
+      } catch (error) {
+        failedCount++;
+        console.log(
+          colors.red(`  ✗ Error deleting ${hash.substring(0, 8)}...: ${getErrorMessage(error)}`),
+        );
+      }
+    }
+  }
+
+  console.log(colors.cyan(`\nBlob deletion summary:`));
+  if (deletedCount > 0) {
+    console.log(colors.green(`  ✓ ${deletedCount} blobs deleted`));
+  }
+  if (failedCount > 0) {
+    console.log(colors.red(`  ✗ ${failedCount} deletions failed`));
+  }
+
+  return { deletedCount, failedCount };
+}
+
+interface DeletePathsOptions extends DeleteDryRunOptions {
+  name?: string;
+  relays?: string;
+  servers?: string;
+  sec?: string;
+  dryRun?: boolean;
+  yes?: boolean;
+}
+
+function parseServerList(value: string | undefined): string[] {
+  return value ? value.split(",").map((s) => s.trim()).filter((s) => s) : [];
+}
+
+/**
+ * Path mode: remove specific paths from an existing root or named site by publishing a
+ * replacement manifest without those path tags. Never publishes a NIP-09 deletion of the
+ * manifest. With --include-blobs, deletes only blobs no remaining path still references.
+ * Returns the process exit code.
+ */
+async function deleteSitePaths(
+  paths: string[],
+  options: DeletePathsOptions,
+  config: ProjectConfig,
+): Promise<number> {
+  const relays = resolveRelays(options, config, false);
+  if (relays.length === 0) {
+    console.log(
+      colors.red(
+        "No relays configured. Please specify with --relays or configure in .nsite/config.json",
+      ),
+    );
+    return 1;
+  }
+
+  const signerResult = await createSigner({
+    sec: options.sec,
+    bunkerPubkey: config.bunkerPubkey,
+  });
+  if ("error" in signerResult) {
+    console.log(colors.red(`Failed to create signer: ${signerResult.error}`));
+    return 1;
+  }
+
+  const { signer, pubkey } = signerResult;
+  const closeSigner = async () => {
+    if ("close" in signer && typeof signer.close === "function") {
+      await signer.close();
+    }
+  };
+
+  try {
+    const siteType = options.name ? `named site "${options.name}"` : "root site";
+    const displayName = await getUserDisplayName(pubkey);
+
+    console.log(formatSectionHeader("Configuration"));
+    console.log(`User: ${colors.cyan(displayName)}`);
+    console.log(`Relays: ${colors.cyan(relays.join(", "))}`);
+    console.log(`Site: ${colors.cyan(siteType)}`);
+
+    console.log(colors.cyan(`\nFetching site manifest for ${siteType}...`));
+    const trustedManifest = await fetchTrustedSiteManifestEvent(relays, pubkey, options.name);
+    if (!trustedManifest.event) {
+      console.log(colors.red(`No manifest event found for ${siteType}`));
+      return 1;
+    }
+
+    const manifest = trustedManifest.event;
+    console.log(
+      colors.gray(
+        `Found manifest event: ${formatManifestIdWithAge(manifest.id, manifest.created_at)}`,
+      ),
+    );
+
+    let built: Awaited<ReturnType<typeof buildManifestWithoutPathsTemplate>>;
+    try {
+      built = await buildManifestWithoutPathsTemplate(manifest, paths, options.createdAt);
+    } catch (error) {
+      console.log(colors.red(getErrorMessage(error)));
+      console.log(colors.dim("Nothing was published."));
+      return 1;
+    }
+
+    const { template, plan } = built;
+    const removedCount = plan.removedPathTags.length;
+    console.log(
+      colors.yellow(`\n⚠️  This will remove ${removedCount} file(s) from ${siteType}:`),
+    );
+    for (const tag of plan.removedPathTags) {
+      console.log(`  - ${normalizeSitePath(tag[1])}`);
+    }
+    if (plan.remainingPathTags.length === 0) {
+      console.log(
+        colors.yellow(
+          "\n⚠️  These are the last files: the site will have no files after this change.",
+        ),
+      );
+    } else {
+      console.log(colors.gray(`${plan.remainingPathTags.length} file(s) will remain.`));
+    }
+
+    const blobHashes = options.includeBlobs
+      ? selectUnreferencedBlobHashes(plan.removedPathTags, plan.remainingPathTags)
+      : [];
+    const servers = options.includeBlobs
+      ? (parseServerList(options.servers).length > 0
+        ? parseServerList(options.servers)
+        : (config.servers && config.servers.length > 0)
+        ? config.servers
+        : getManifestServers(manifest).map((url) => url.toString()))
+      : [];
+
+    if (options.includeBlobs) {
+      const keptShared = new Set(
+        plan.removedPathTags.map((tag) => tag[2]).filter((hash) => hash),
+      ).size - blobHashes.length;
+      console.log(
+        `Blobs to delete: ${colors.bold(blobHashes.length.toString())}` +
+          (keptShared > 0 ? colors.gray(` (${keptShared} kept: still used by other paths)`) : ""),
+      );
+      if (servers.length > 0) {
+        console.log(`Blossom Servers: ${colors.cyan(servers.join(", "))}`);
+      }
+    }
+
+    if (options.dryRun) {
+      await handleDryRunOutput(
+        [{
+          label: `Updated Site Manifest (kind ${template.kind})`,
+          kind: template.kind,
+          template,
+          filename: `delete-path-manifest-${template.kind}.json`,
+        }],
+        {
+          outputDir: options.dryRunOutput,
+          showKinds: parseDryRunShowKinds(options.dryRunShowKinds),
+          interactive: false,
+        },
+      );
+      if (options.includeBlobs) {
+        console.log(
+          colors.yellow(
+            `Dry run only: ${blobHashes.length} blob(s) would be deleted from ${servers.length} server(s).`,
+          ),
+        );
+      }
+      console.log(
+        colors.yellow("Dry run only: updated manifest was not signed or published."),
+      );
+      return 0;
+    }
+
+    if (!options.yes) {
+      const confirm = await Confirm.prompt({
+        message: `Remove ${removedCount} file(s) from the ${siteType}?`,
+        default: false,
+      });
+      if (!confirm) {
+        console.log(colors.yellow("Delete cancelled."));
+        return 0;
+      }
+    }
+
+    console.log(colors.cyan("\nSigning updated manifest..."));
+    const updatedManifest = await signer.signEvent(template);
+
+    console.log(colors.cyan("Publishing updated manifest to relays..."));
+    const publishResult = await publishEventsToRelaysDetailed(trustedManifest.relays, [
+      updatedManifest,
+    ]);
+    const eventResult = publishResult.eventResults[0];
+    if (!eventResult || eventResult.successCount === 0) {
+      console.log(colors.red("\n✗ Failed to publish the updated manifest to any relay"));
+      return 1;
+    }
+
+    const successfulRelays = eventResult.relayResults
+      .filter((result) => result.ok)
+      .map((result) => result.relay);
+    console.log(
+      colors.green(`\n✓ Removed ${removedCount} file(s) from ${siteType}`),
+    );
+    console.log(colors.cyan(`Manifest: ${updatedManifest.id}`));
+    console.log(colors.gray(`Relays: ${successfulRelays.join(", ")}`));
+
+    if (options.includeBlobs) {
+      if (blobHashes.length === 0) {
+        console.log(colors.yellow("No unreferenced blobs to delete."));
+      } else if (servers.length === 0) {
+        console.log(colors.yellow("No blossom servers configured for blob deletion."));
+      } else {
+        console.log(colors.cyan("\n🌸 Deleting blobs from blossom servers..."));
+        await deleteBlobsFromServers(blobHashes, servers, signer);
+      }
+    }
+
+    return 0;
+  } finally {
+    await closeSigner();
+  }
+}
+
+/**
  * Register the delete command
  */
 export function registerDeleteCommand() {
@@ -143,7 +417,10 @@ export function registerDeleteCommand() {
     .command("delete")
     .alias("purge")
     .alias("prg")
-    .description("Selectively delete nsite events from relays and optionally blobs from servers")
+    .description(
+      "Delete a site, or remove specific paths from it, and optionally its blobs from servers",
+    )
+    .arguments("[paths...:string]")
     .option("-r, --relays <relays:string>", "The nostr relays to use (comma separated)")
     .option(
       "-s, --servers <servers:string>",
@@ -171,7 +448,7 @@ export function registerDeleteCommand() {
       "Also print events of these kinds to stdout (comma-separated kind numbers).",
     )
     .option("-y, --yes", "Skip confirmation prompts", { default: false })
-    .action(async (options) => {
+    .action(async (options, ...sitePaths: string[]) => {
       // Show deprecation notice if using purge alias
       const cmdName = Deno.args[0];
       if (cmdName === "purge") {
@@ -192,6 +469,11 @@ export function registerDeleteCommand() {
       if (!config) {
         console.log(colors.red("No .nsite/config.json found. Please run 'nsyte init' first."));
         return Deno.exit(1);
+      }
+
+      // Paths given: remove just those paths by publishing an updated manifest
+      if (sitePaths.length > 0) {
+        return Deno.exit(await deleteSitePaths(sitePaths, options, config));
       }
 
       // If --name is provided, use simplified flow to delete specific named site
@@ -349,60 +631,7 @@ export function registerDeleteCommand() {
                 `Found ${colors.bold(blobHashes.size.toString())} unique blobs to delete`,
               );
 
-              let deletedCount = 0;
-              let failedCount = 0;
-
-              // Pre-sign batch delete auth tokens before the server loop so we
-              // only need ceil(n / DELETE_AUTH_BATCH_SIZE) signer calls total.
-              const hashArray = Array.from(blobHashes);
-              const deleteAuthMap = await buildDeleteAuthMap(hashArray, signer);
-
-              for (const server of servers) {
-                console.log(colors.cyan(`\nDeleting from ${server}...`));
-
-                for (const hash of blobHashes) {
-                  try {
-                    const authHeader = deleteAuthMap.get(hash)!;
-
-                    const response = await fetch(`${server}/${hash}`, {
-                      method: "DELETE",
-                      headers: {
-                        "Authorization": authHeader,
-                      },
-                    });
-
-                    if (response.ok) {
-                      deletedCount++;
-                      console.log(colors.green(`  ✓ Deleted ${hash.substring(0, 8)}...`));
-                    } else if (response.status === 404) {
-                      console.log(colors.dim(`  - Not found ${hash.substring(0, 8)}...`));
-                    } else {
-                      failedCount++;
-                      const errorText = await response.text().catch(() => "");
-                      console.log(
-                        colors.red(
-                          `  ✗ Failed to delete ${hash.substring(0, 8)}... (${response.status}${
-                            errorText ? `: ${errorText}` : ""
-                          })`,
-                        ),
-                      );
-                    }
-                  } catch (error) {
-                    failedCount++;
-                    console.log(
-                      colors.red(`  ✗ Error deleting ${hash.substring(0, 8)}...: ${error}`),
-                    );
-                  }
-                }
-              }
-
-              console.log(colors.cyan(`\nBlob deletion summary:`));
-              if (deletedCount > 0) {
-                console.log(colors.green(`  ✓ ${deletedCount} blobs deleted`));
-              }
-              if (failedCount > 0) {
-                console.log(colors.red(`  ✗ ${failedCount} deletions failed`));
-              }
+              await deleteBlobsFromServers(Array.from(blobHashes), servers, signer);
             }
           } else {
             console.log(colors.yellow("No blossom servers configured for blob deletion."));
@@ -551,58 +780,7 @@ export function registerDeleteCommand() {
         } else {
           console.log(`Found ${colors.bold(blobHashes.size.toString())} unique blobs to delete`);
 
-          let deletedCount = 0;
-          let failedCount = 0;
-
-          // Pre-sign batch delete auth tokens before the server loop so we
-          // only need ceil(n / DELETE_AUTH_BATCH_SIZE) signer calls total.
-          const hashArray = Array.from(blobHashes);
-          const deleteAuthMap = await buildDeleteAuthMap(hashArray, signer);
-
-          for (const server of servers) {
-            console.log(colors.cyan(`\nDeleting from ${server}...`));
-
-            for (const hash of blobHashes) {
-              try {
-                const authHeader = deleteAuthMap.get(hash)!;
-
-                const response = await fetch(`${server}/${hash}`, {
-                  method: "DELETE",
-                  headers: {
-                    "Authorization": authHeader,
-                  },
-                });
-
-                if (response.ok) {
-                  deletedCount++;
-                  console.log(colors.green(`  ✓ Deleted ${hash.substring(0, 8)}...`));
-                } else if (response.status === 404) {
-                  console.log(colors.dim(`  - Not found ${hash.substring(0, 8)}...`));
-                } else {
-                  failedCount++;
-                  const errorText = await response.text().catch(() => "");
-                  console.log(
-                    colors.red(
-                      `  ✗ Failed to delete ${hash.substring(0, 8)}... (${response.status}${
-                        errorText ? `: ${errorText}` : ""
-                      })`,
-                    ),
-                  );
-                }
-              } catch (error) {
-                failedCount++;
-                console.log(colors.red(`  ✗ Error deleting ${hash.substring(0, 8)}...: ${error}`));
-              }
-            }
-          }
-
-          console.log(colors.cyan(`\nBlob deletion summary:`));
-          if (deletedCount > 0) {
-            console.log(colors.green(`  ✓ ${deletedCount} blobs deleted`));
-          }
-          if (failedCount > 0) {
-            console.log(colors.red(`  ✗ ${failedCount} deletions failed`));
-          }
+          await deleteBlobsFromServers(Array.from(blobHashes), servers, signer);
         }
       }
 
