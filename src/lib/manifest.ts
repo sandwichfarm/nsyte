@@ -372,3 +372,130 @@ export function createSiteManifestTemplate(
     content: "",
   };
 }
+
+/**
+ * Normalize a site path the way `put`, `get` and `delete <path>` compare them:
+ * backslashes become slashes, a leading slash is added and repeated slashes collapse.
+ */
+export function normalizeSitePath(path: string): string {
+  const normalized = path.trim().replace(/\\+/g, "/");
+  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
+  return withLeadingSlash.replace(/\/+/g, "/");
+}
+
+/** Result of planning the removal of paths from a site manifest. */
+export interface ManifestPathRemovalPlan {
+  /** Path tags that will be removed, in manifest order */
+  removedPathTags: string[][];
+  /** Path tags that stay in the manifest, in manifest order */
+  remainingPathTags: string[][];
+  /** Requested paths (as given) that matched no path tag */
+  missingPaths: string[];
+}
+
+/**
+ * Work out which `path` tags a set of requested paths removes. Each requested path is
+ * normalized with {@link normalizeSitePath}; a path ending in `/` removes every file under
+ * that directory. Pure: does not throw for missing paths, it reports them.
+ */
+export function planManifestPathRemoval(
+  manifest: Pick<NostrEvent, "tags">,
+  paths: string[],
+): ManifestPathRemovalPlan {
+  const requests = paths.map((original) => {
+    const normalized = normalizeSitePath(original);
+    const isDirectory = normalized.endsWith("/");
+    if (isDirectory && normalized === "/") {
+      throw new Error(
+        "Refusing to remove '/' (every file). Run 'nsyte delete' without paths to delete the whole site.",
+      );
+    }
+    return { original, normalized, isDirectory, matched: false };
+  });
+
+  const removedPathTags: string[][] = [];
+  const remainingPathTags: string[][] = [];
+
+  for (const tag of manifest.tags) {
+    if (tag[0] !== "path") continue;
+    const tagPath = normalizeSitePath(tag[1] ?? "");
+    let removed = false;
+    for (const request of requests) {
+      const matches = request.isDirectory
+        ? tagPath.startsWith(request.normalized)
+        : tagPath === request.normalized;
+      if (matches) {
+        request.matched = true;
+        removed = true;
+      }
+    }
+    (removed ? removedPathTags : remainingPathTags).push(tag);
+  }
+
+  return {
+    removedPathTags,
+    remainingPathTags,
+    missingPaths: requests.filter((request) => !request.matched).map((request) => request.original),
+  };
+}
+
+/**
+ * Build a replacement manifest template with the given paths removed. Keeps kind, content and
+ * every other tag; an aggregate `x` tag is recomputed (or dropped when no paths remain) so it
+ * stays valid. Throws, listing them, if any requested path is not in the manifest.
+ */
+export async function buildManifestWithoutPathsTemplate(
+  manifest: Pick<NostrEvent, "kind" | "pubkey" | "content" | "tags">,
+  paths: string[],
+  createdAt?: number,
+): Promise<{ template: EventTemplate & { pubkey: string }; plan: ManifestPathRemovalPlan }> {
+  const plan = planManifestPathRemoval(manifest, paths);
+  if (plan.missingPaths.length > 0) {
+    throw new Error(
+      `Path(s) not found in the site manifest: ${
+        plan.missingPaths.map((path) => normalizeSitePath(path)).join(", ")
+      }`,
+    );
+  }
+
+  const removed = new Set(plan.removedPathTags);
+  let tags = manifest.tags.filter((tag) => !removed.has(tag));
+
+  const hasAggregate = tags.some((tag) => tag[0] === "x" && tag[2] === "aggregate");
+  if (hasAggregate) {
+    tags = tags.filter((tag) => !(tag[0] === "x" && tag[2] === "aggregate"));
+    if (plan.remainingPathTags.length > 0) {
+      tags.push(["x", await computeManifestAggregateHash({ tags }), "aggregate"]);
+    }
+  }
+
+  return {
+    template: {
+      kind: manifest.kind,
+      pubkey: manifest.pubkey,
+      created_at: createdAt ?? Math.floor(Date.now() / 1000),
+      content: manifest.content,
+      tags,
+    },
+    plan,
+  };
+}
+
+/**
+ * Blob hashes referenced by the removed path tags that no remaining path tag still uses.
+ * Only these are safe to delete from Blossom servers.
+ */
+export function selectUnreferencedBlobHashes(
+  removedPathTags: string[][],
+  remainingPathTags: string[][],
+): string[] {
+  const stillReferenced = new Set(
+    remainingPathTags.map((tag) => tag[2]).filter((hash): hash is string => Boolean(hash)),
+  );
+  const result = new Set<string>();
+  for (const tag of removedPathTags) {
+    const hash = tag[2];
+    if (hash && !stillReferenced.has(hash)) result.add(hash);
+  }
+  return Array.from(result);
+}

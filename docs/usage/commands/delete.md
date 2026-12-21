@@ -1,13 +1,21 @@
 ---
 title: delete
-description: Selectively remove published files from relays and optionally from blossom servers
+description: Delete a site, or remove specific paths from it, and optionally its blobs from blossom servers
 ---
 
 # `nsyte delete`
 
-Selectively delete nsite events from relays and optionally delete blobs from
-blossom servers. This command creates NIP-09 delete events to remove your
-published nsite files.
+Delete a whole site, or remove specific paths from an existing site, and
+optionally delete blobs from blossom servers. Without paths, this command
+creates a NIP-09 delete event for the site manifest. With paths, it publishes
+an updated manifest without those files and leaves the rest of the site in
+place.
+
+`delete` does not need `.nsite/config.json`: sign with `--sec` or
+`--prompt-sec`, and pass `-y` when no terminal is attached. Relays come from
+`--relays`, the config, or nsyte's defaults, plus the key's outbox relays and
+the relays listed in the manifest. When a config exists, its relays, servers and
+`bunkerPubkey` are used as defaults.
 
 > **Note**: The `purge` and `prg` aliases still work but are deprecated.
 > Please use `delete` instead.
@@ -15,8 +23,18 @@ published nsite files.
 ## Usage
 
 ```bash
-nsyte delete [options]
+nsyte delete [options]              # delete the whole site
+nsyte delete [options] <paths...>   # remove only these paths from the site
 ```
+
+## Arguments
+
+- `[paths...]` — Optional. One or more site paths to remove from the root site
+  (or the named site given with `-d`). Paths are normalized: a leading `/` is
+  added and repeated slashes collapse, so `old.html` and `/old.html` are the
+  same. A path ending in `/` (for example `drafts/`) removes every file under
+  that directory; `/` on its own is refused. With no paths, the whole site is
+  deleted as before.
 
 ## Options
 
@@ -73,6 +91,12 @@ Preview delete events and blob counts without changing anything:
 nsyte delete --include-blobs --dry-run --dry-run-show-kinds 5
 ```
 
+Remove one file from a named site without a project config:
+
+```bash
+nsyte delete /old.html -d notes --sec "$NOSTR_SECRET" -y
+```
+
 Delete with custom relays and servers:
 
 ```bash
@@ -85,6 +109,24 @@ Delete named site including blobs:
 nsyte delete -d blog --include-blobs -y
 ```
 
+Remove one file from the root site:
+
+```bash
+nsyte delete /old.html
+```
+
+Remove two files from a named site, and their blobs if nothing else uses them:
+
+```bash
+nsyte delete /old.html assets/x.png -d notes --include-blobs
+```
+
+Remove a whole directory, previewing the updated manifest first:
+
+```bash
+nsyte delete drafts/ --dry-run --dry-run-show-kinds 15128
+```
+
 ## How it Works
 
 1. **Identifies site**: Determines which site to delete (root or named)
@@ -95,10 +137,30 @@ nsyte delete -d blog --include-blobs -y
 5. **Deletes blobs** (if `--include-blobs`): Attempts to delete blobs from
    blossom servers using BUD-04 auth
 
+### Removing specific paths
+
+When paths are given:
+
+1. **Fetches manifest**: Retrieves the current root or named site manifest
+2. **Matches paths**: Every requested path must be in the manifest. If any is
+   missing, the command lists them and publishes nothing
+3. **Confirmation**: Lists every path that will be removed. If they are the
+   last files, it warns that the site will have no files
+4. **Publishes updated manifest**: Signs a replacement manifest with the same
+   kind, content and other tags, minus the removed `path` tags. No NIP-09
+   delete event is published
+5. **Deletes blobs** (if `--include-blobs`): Deletes only blobs of removed
+   paths that no remaining path still references. Servers come from
+   `--servers`, then the project config, then the manifest's `server` tags
+
+`--dry-run` writes the updated manifest template instead of publishing it.
+
 ## Blob Deletion
 
 When using `--include-blobs`, nsyte attempts to delete the actual blob files
-from blossom servers:
+from blossom servers. In every mode the servers come from `--servers`, then the
+project config, then the manifest's `server` tags; if none are found, blobs are
+left in place and nsyte says so.
 
 - **Batch deletion**: Signs batch delete auth tokens (up to 20 hashes per token)
 - **Best effort**: Some servers may not support deletion or may reject the
@@ -127,8 +189,11 @@ The delete command requires authentication to:
 
 Authentication options (in order of precedence):
 
-1. `--sec` command line option
-2. Bunker configured in the project (`bunkerPubkey`)
+1. `--sec` (or `--prompt-sec`) command line option
+2. Bunker configured in the project (`bunkerPubkey`), when a config exists
+
+The site owner is always the signing key: `delete` only removes sites and paths
+that key published.
 
 ## Safety Features
 

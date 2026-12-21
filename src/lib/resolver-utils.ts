@@ -155,8 +155,9 @@ export async function resolvePubkey(
     return projectConfig.bunkerPubkey;
   }
 
-  // Interactive mode
-  if (!interactive) {
+  // Interactive mode: only offer the key picker on a real terminal, so scripts and
+  // agents get an error instead of a prompt that never gets an answer.
+  if (!interactive || !Deno.stdin.isTerminal()) {
     throw new Error(
       "No public key available. Provide --pubkey, --sec, or configure a bunker.",
     );
