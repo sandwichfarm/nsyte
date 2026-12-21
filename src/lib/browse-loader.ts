@@ -2,11 +2,13 @@ import { type Filter, getSeenRelays, type NostrEvent, relaySet } from "applesauc
 import { renderLoadingScreen } from "../ui/browse/renderer.ts";
 import { createLogger } from "./logger.ts";
 import {
+  type FilePathMapping,
   getManifestFiles,
   getManifestTitle,
   NSITE_NAME_SITE_KIND,
   NSITE_ROOT_SITE_KIND,
 } from "./manifest.ts";
+import { resolveManifestFiles } from "./manifest-files.ts";
 import type { FileEntryWithSources } from "./nostr.ts";
 import { fetchServerListEvents, getUserOutboxes, syncEvents } from "./nostr.ts";
 import { extractServersFromEvent, extractServersFromManifestEvents } from "./utils.ts";
@@ -165,25 +167,25 @@ export async function listRemoteFilesWithProgress(
 
   // Parse path tags from each manifest event
   for (const [eventId, { event, foundOnRelays }] of eventMap) {
-    // Extract all path tags from the manifest
-    const pathTags = event.tags.filter((tag) => tag[0] === "path");
+    // Resolve files from path tags, or from the Hashtree root for Hashtree-only manifests
+    let manifestFiles: FilePathMapping[];
+    try {
+      manifestFiles = (await resolveManifestFiles(event)).files;
+    } catch (error) {
+      log.warn(`Could not resolve Hashtree files for manifest ${eventId}: ${error}`);
+      continue;
+    }
 
-    for (const pathTag of pathTags) {
-      // Path tag format: ["path", "/absolute/path", "sha256hash"]
-      if (pathTag.length >= 3) {
-        const path = pathTag[1];
-        const sha256 = pathTag[2];
-
-        if (path && sha256) {
-          fileEntries.push({
-            path,
-            sha256,
-            eventId,
-            event,
-            foundOnRelays: Array.from(foundOnRelays),
-            availableOnServers: [], // Will be populated with actual availability check
-          });
-        }
+    for (const { path, sha256 } of manifestFiles) {
+      if (path && sha256) {
+        fileEntries.push({
+          path,
+          sha256,
+          eventId,
+          event,
+          foundOnRelays: Array.from(foundOnRelays),
+          availableOnServers: [], // Will be populated with actual availability check
+        });
       }
     }
   }

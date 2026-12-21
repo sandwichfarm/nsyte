@@ -6,7 +6,8 @@ import { readProjectFile } from "../lib/config.ts";
 import { DownloadService } from "../lib/download.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
 import { createLogger } from "../lib/logger.ts";
-import { type FilePathMapping, getManifestFiles, getManifestServers } from "../lib/manifest.ts";
+import { type FilePathMapping, getManifestServers } from "../lib/manifest.ts";
+import { resolveManifestFiles } from "../lib/manifest-files.ts";
 import { getUserBlossomServers, getUserDisplayName } from "../lib/nostr.ts";
 import {
   resolvePubkey,
@@ -105,10 +106,11 @@ export function registerGetCommand(): void {
         }
 
         const normalizedRemotePath = normalizeSitePath(remotePath);
-        const manifestFile = lookupManifestFile(
-          getManifestFiles(trustedManifest.event),
-          remotePath,
-        );
+        const configuredServers = resolveServers(options, config);
+        const resolvedFiles = await resolveManifestFiles(trustedManifest.event, {
+          servers: configuredServers,
+        });
+        const manifestFile = lookupManifestFile(resolvedFiles.files, remotePath);
         if (manifestFile.kind === "invalid") {
           throw new Error(`Invalid manifest entry for ${normalizedRemotePath}`);
         }
@@ -117,7 +119,6 @@ export function registerGetCommand(): void {
         }
         const fileEntry = manifestFile.file;
 
-        const configuredServers = resolveServers(options, config);
         const manifestServers = getManifestServers(trustedManifest.event).map((url) =>
           url.toString()
         );

@@ -26,6 +26,7 @@ import {
   NSITE_NAME_SITE_KIND,
 } from "../lib/manifest.ts";
 import { buildHashtreeDirectoryBlobs } from "../lib/hashtree.ts";
+import { isHashtreeOnlyManifest } from "../lib/manifest-files.ts";
 import { MessageCategory, MessageCollector } from "../lib/message-collector.ts";
 import { publishMetadata } from "../lib/metadata/publisher.ts";
 import { getNbunkString, importFromNbunk, initiateNostrConnect } from "../lib/nip46.ts";
@@ -1404,6 +1405,8 @@ async function fetchRemoteFiles(
           primaryRelays,
           publisherPubkey,
           manifestSiteId,
+          undefined,
+          { servers: state.resolvedServers },
         );
 
         // If nothing found on the configured relays, retry with a broader relay set
@@ -1416,6 +1419,8 @@ async function fetchRemoteFiles(
             fallbackRelays,
             publisherPubkey,
             manifestSiteId,
+            undefined,
+            { servers: state.resolvedServers },
           );
         }
 
@@ -1503,7 +1508,20 @@ async function compareAndPrepareFiles(
     unchanged = [];
   }
 
-  if (toTransfer.length === 0 && !options.force && !options.sync) {
+  // Switching between flat path-tag and Hashtree-only manifests changes the
+  // manifest even when no file content changed, so it must still be republished.
+  const remoteManifest = remoteFiles.find((file) => file.event)?.event;
+  const manifestModeChanged = remoteManifest !== undefined &&
+    Boolean(options.hashtree) !== isHashtreeOnlyManifest(remoteManifest);
+  if (manifestModeChanged) {
+    log.info(
+      options.hashtree
+        ? "Remote manifest uses flat path tags; republishing as a Hashtree manifest."
+        : "Remote manifest is Hashtree-only; republishing with flat path tags.",
+    );
+  }
+
+  if (toTransfer.length === 0 && !options.force && !options.sync && !manifestModeChanged) {
     log.info("No new files to upload.");
 
     if (displayManager.isInteractive()) {

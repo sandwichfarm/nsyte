@@ -35,6 +35,7 @@ import {
   getUserProfile,
 } from "./nostr.ts";
 import { fetchTrustedSiteManifestEvent, listTrustedRemoteFiles } from "./site-manifest.ts";
+import { isHashtreeOnlyManifest, resolveManifestFiles } from "./manifest-files.ts";
 import type { ByteArray } from "./types.ts";
 
 const log = createLogger("gateway");
@@ -2052,8 +2053,16 @@ export class NsiteGatewayServer {
         return null;
       }
 
-      // Use getManifestFiles() to extract files from the manifest event
-      const fileMappings = getManifestFiles(manifestEvent);
+      // Extract files from path tags, or resolve the Hashtree root when there are none
+      let fileMappings = getManifestFiles(manifestEvent);
+      if (fileMappings.length === 0 && isHashtreeOnlyManifest(manifestEvent)) {
+        try {
+          fileMappings = (await resolveManifestFiles(manifestEvent)).files;
+        } catch (error) {
+          console.log(colors.gray(`  → Could not resolve cached Hashtree manifest: ${error}`));
+          return null;
+        }
+      }
 
       // If manifest exists but has no files, return empty with flag
       if (fileMappings.length === 0) {

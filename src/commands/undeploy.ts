@@ -16,6 +16,7 @@ import {
 } from "../lib/nostr.ts";
 import { resolveRelays, resolveServers } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
+import { resolveManifestPathTags } from "../lib/manifest-files.ts";
 import { formatSectionHeader } from "../ui/formatters.ts";
 import { formatManifestIdWithAge } from "../ui/time-formatter.ts";
 import nsyte from "./root.ts";
@@ -197,9 +198,9 @@ export function registerUndeployCommand() {
         ),
       );
 
-      // Extract all file hashes from manifest path tags
-      const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
-      const blobHashes = new Set<string>();
+      // Extract all file hashes from manifest path tags (or its Hashtree root)
+      const { pathTags, treeBlobHashes } = await resolveManifestPathTags(manifest, { servers });
+      const blobHashes = new Set<string>(treeBlobHashes);
       for (const pathTag of pathTags) {
         // Path tag format: ["path", "/path", "sha256hash"]
         if (pathTag.length >= 3 && pathTag[2]) {
