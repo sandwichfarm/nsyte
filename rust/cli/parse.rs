@@ -105,11 +105,6 @@ impl Parser {
     }
 
     fn lookup(&self, flag: &str) -> Result<OptionSpec, Error> {
-        // This documented negative spelling was handled only inside the
-        // ephemeral connection helper in the original implementation.
-        if self.path == "nsyte bunker connect" && flag == "--no-persist" {
-            return Ok(option("no-persist", "Do not retain this connection"));
-        }
         // In particular, -c resolves to the global config path on both
         // deploy and run. Use the long options for concurrency or cache-dir.
         let spec = self.command.options().find(|o| {
@@ -145,7 +140,13 @@ impl Parser {
         inline: Option<&str>,
         rest: &mut VecDeque<String>,
     ) -> Result<(), Error> {
-        let spec = self.lookup(flag)?;
+        // The bunker guide also documents an execution-only opt-out. It was
+        // handled by the connection helper but absent from Cliffy's table.
+        let spec = if self.path == "nsyte bunker connect" && flag == "--no-persist" {
+            option("no-persist", "Do not retain this connection")
+        } else {
+            self.lookup(flag)?
+        };
         let name = spec.name;
         let positive = name.strip_prefix("no-").unwrap_or(name);
         if self.args.options.contains_key(positive)
@@ -212,6 +213,11 @@ impl Parser {
         if let Some(name) = self.standalone
             && self.local_options > 1
         {
+            // Standalone requests use exactly the options printed in help.
+            // Cliffy diagnoses unregistered flags before option conflicts.
+            for key in self.args.options.keys() {
+                self.lookup(&format!("--{key}"))?;
+            }
             return Err(self.error(format!(
                 "Option \"--{name}\" cannot be combined with other options."
             )));

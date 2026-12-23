@@ -112,6 +112,22 @@ fn version_remains_available_after_the_working_directory_disappears() {
 
 #[test]
 fn negative_flags_and_variadic_accounts_preserve_their_diagnostics() {
+    // The documented execution-only negation is absent from Cliffy's help
+    // table. Verify both orders and the nested global help form.
+    let usage = cli(&["bunker", "connect", "--help"]).stdout;
+    for args in [
+        ["bunker", "connect", "--no-persist", "--help"],
+        ["bunker", "connect", "-h", "--no-persist"],
+        ["--help", "bunker", "connect", "--no-persist"],
+    ] {
+        let output = cli(&args);
+        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.stdout, usage);
+        assert_eq!(
+            output.stderr,
+            b"  error: Unknown option \"--no-persist\". Did you mean option \"--persist\"?\n\n"
+        );
+    }
     let duplicate = cli(&["deploy", "--no-config", "--no-config", "site"]);
     assert_eq!(duplicate.status.code(), Some(1));
     assert!(visible(&duplicate.stderr).contains("Option \"--no-config\" can only occur once"));
