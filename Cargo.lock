@@ -2919,7 +2919,7 @@ dependencies = [
 [[package]]
 name = "rustic-applesauce"
 version = "0.1.0"
-source = "git+https://github.com/hzrd149/rustic-applesauce?rev=61dabf1383a771b20dc63bff2f0f92bf146f8ca2#61dabf1383a771b20dc63bff2f0f92bf146f8ca2"
+source = "git+https://github.com/hzrd149/rustic-applesauce?rev=69478fc3a90c288198099e6629e8d5a00f34ac99#69478fc3a90c288198099e6629e8d5a00f34ac99"
 dependencies = [
  "aes",
  "aes-gcm",

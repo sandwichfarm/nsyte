@@ -37,7 +37,9 @@ rand = "0.8"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate", "brotli"] }
 ring = "0.17"
-rustic-applesauce = { git = "https://github.com/hzrd149/rustic-applesauce", rev = "61dabf1383a771b20dc63bff2f0f92bf146f8ca2" }
+# Temporary pin to hzrd149/rustic-applesauce#13 for lossless finite relay
+# responses during bursty sync. Switch to a release containing the fix.
+rustic-applesauce = { git = "https://github.com/hzrd149/rustic-applesauce", rev = "69478fc3a90c288198099e6629e8d5a00f34ac99" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"

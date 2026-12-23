@@ -254,7 +254,10 @@ async fn sites(signer: &PrivateKeySigner, count: u64) -> Vec<Event> {
 async fn true_negentropy_only_fetches_missing_events_and_never_publishes() {
     let signer = PrivateKeySigner::new();
     let filter = json!({"authors": [signer.public_key()], "kinds":[35128]});
-    let events = sites(&signer, 1200).await;
+    // A burst larger than the default delivery buffers must be lossless, even
+    // as nsyte verifies every event before admitting it to the shared store.
+    const COUNT: usize = 2500;
+    let events = sites(&signer, COUNT as u64).await;
     let relay = MockRelay::start(events.clone()).await;
     relay.configure(|inventory| {
         inventory.negentropy = true;
@@ -264,22 +267,20 @@ async fn true_negentropy_only_fetches_missing_events_and_never_publishes() {
         .await
         .unwrap();
     assert_eq!(preloaded.len(), 1);
-    let handle = client().await.unwrap().pool.relay(relay.url()).unwrap();
-    assert!(handle.operation_capacity() >= events.len());
     let mut progress = Vec::new();
     let result = sync_with_progress(&relay.relays(), filter.clone(), |done, total, loaded| {
         progress.push((done, total, loaded));
     })
     .await
     .unwrap();
-    assert_eq!(result.len(), 1200);
-    assert_eq!(result.first().unwrap().event, events[1199]);
+    assert_eq!(result.len(), COUNT);
+    assert_eq!(result.first().unwrap().event, events[COUNT - 1]);
     assert_eq!(result.last().unwrap().event, events[0]);
-    assert_eq!(progress.last(), Some(&(1, 1, 1199)));
+    assert_eq!(progress.last(), Some(&(1, 1, COUNT - 1)));
     assert!(result.iter().all(|seen| seen.relays == relay.relays()));
     let requests = frames(&relay, "REQ");
     assert_eq!(frames(&relay, "NEG-OPEN").len(), 1);
-    assert!(requests.len() >= 13);
+    assert!(requests.len() > (COUNT - 1).div_ceil(100));
     for request in &requests[1..] {
         let ids = request[2]["ids"].as_array().unwrap();
         assert!(ids.len() <= 100);
@@ -347,7 +348,8 @@ async fn negentropy_rejects_invalid_urls_and_honors_auth_refusals() {
 #[tokio::test]
 async fn unsupported_and_broken_negentropy_paginate_beyond_a_thousand_events() {
     let signer = PrivateKeySigner::new();
-    let events = sites(&signer, 1205).await;
+    const COUNT: u64 = 2500;
+    let events = sites(&signer, COUNT).await;
     for advertised in [false, true] {
         let relay = MockRelay::start(events.clone()).await;
         relay.configure(|inventory| {
@@ -358,10 +360,10 @@ async fn unsupported_and_broken_negentropy_paginate_beyond_a_thousand_events() {
         let result = sync(&relay.relays(), json!({"kinds":[35128]}))
             .await
             .unwrap();
-        assert_eq!(timestamps(&result), (1..=1205).rev().collect::<Vec<_>>());
+        assert_eq!(timestamps(&result), (1..=COUNT).rev().collect::<Vec<_>>());
         assert_eq!(frames(&relay, "NEG-OPEN").len(), usize::from(advertised));
         let requests = frames(&relay, "REQ");
-        assert!(requests.len() > 12);
+        assert!(requests.len() >= COUNT.div_ceil(100) as usize);
         assert!(requests.iter().all(|req| req[2]["limit"] == 100));
         assert!(relay.published().is_empty());
         close().await;

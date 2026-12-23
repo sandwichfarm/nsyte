@@ -21,7 +21,6 @@ use rustic_applesauce::{
     },
     signers::{NostrPool, verify_event},
     store::EventStoreOptions,
-    transport::ConnectionConfig,
 };
 use serde_json::Value;
 use tokio::{
@@ -44,10 +43,6 @@ mod tests;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(12);
 const PUBLISH_TIMEOUT: Duration = Duration::from_secs(15);
-// A single NIP-77 round can transfer four concurrent 500-event batches plus
-// connection transitions. Both the socket and the pooled operation buffer
-// must absorb the burst while the store verifies signatures.
-const RELAY_CAPACITY: usize = 4096;
 
 /// A verified event and the relays on which that exact event ID was seen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,13 +96,7 @@ async fn client() -> Result<Client> {
     match sessions.entry(id) {
         Entry::Occupied(session) => Ok(session.get().client.clone()),
         Entry::Vacant(slot) => {
-            let config = PoolConfig::default()
-                .with_operation_capacity(RELAY_CAPACITY)
-                .with_connection_config(ConnectionConfig {
-                    event_capacity: RELAY_CAPACITY,
-                    ..Default::default()
-                });
-            Session::start(config).map(|session| slot.insert(session).client.clone())
+            Session::start(PoolConfig::default()).map(|session| slot.insert(session).client.clone())
         }
     }
 }

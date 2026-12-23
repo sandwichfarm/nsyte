@@ -26,7 +26,7 @@ let
     cargoLock = {
       lockFile = ../Cargo.lock;
       outputHashes = {
-        "rustic-applesauce-0.1.0" = "sha256-68dx0D7ory1RRucy2hhuToomqCnRfX7Je6pHOWhQXwA=";
+        "rustic-applesauce-0.1.0" = "sha256-aVE3jAufT3o8Ij9MXMGjsbZSCuGNdslySJajXZ9jFew=";
       };
     };
 
