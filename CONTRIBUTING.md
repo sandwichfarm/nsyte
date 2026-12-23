@@ -2,6 +2,17 @@
 
 Thank you for your interest in contributing to nsyte! We welcome contributions from the community.
 
+## Choose a branch
+
+Start changes to Stable on `main` and open your pull request against `main`. Shared features and
+fixes land here first. We bring those changes into `rust` as part of the Next preview.
+
+For the Rust port, its downloads and the [Next docs](https://nsyte.run/rust/docs/), branch from
+`rust`, follow the
+[Next contributor guide](https://github.com/sandwichfarm/nsyte/blob/rust/CONTRIBUTING.md), and
+target `rust`. Include the channel and exact CLI version in bug reports. Remove credentials from
+logs and screenshots.
+
 ## Getting Started
 
 1. Fork the repository on GitHub
