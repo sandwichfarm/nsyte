@@ -1,27 +1,7 @@
-name: build native binaries
+name: Next binaries
 
 on:
   workflow_call:
-    inputs:
-      version:
-        description: Optional version or tag for a release build
-        type: string
-        default: ""
-      test:
-        description: Run the native test suite before packaging
-        type: boolean
-        default: false
-      upload:
-        description: Upload the release binaries
-        type: boolean
-        default: true
-      compress:
-        description: Include the traditional compressed assets
-        type: boolean
-        default: true
-    outputs:
-      version:
-        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
@@ -55,8 +35,6 @@ jobs:
             target: x86_64-pc-windows-msvc
             asset: nsyte-windows
             extension: .exe
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     defaults:
       run:
         shell: bash
@@ -65,27 +43,24 @@ jobs:
       EXT: ${{ matrix.extension }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
       - uses: dtolnay/rust-toolchain@stable
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - name: Verify the build version
+      - name: Stamp this build with the preview version
         id: version
-        env:
-          REQUESTED_VERSION: ${{ inputs.version }}
         run: |
-          if [[ -n "$REQUESTED_VERSION" ]]; then
-            deno task version "$REQUESTED_VERSION"
-          else
-            deno task version --check
-          fi
-          version=$(deno eval 'console.log(JSON.parse(Deno.readTextFileSync("deno.json")).version)' | tr -d '\r')
+          deno task version --check
+          version=$(node scripts/next.mjs version | tr -d '\r')
+          deno task version "$version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Test native CLI
-        if: inputs.test
         run: cargo test --locked --no-fail-fast
 
       - name: Verify the native runner architecture
@@ -113,20 +88,18 @@ jobs:
 
       - name: Smoke test and prepare release filenames
         run: |
-          "dist/$ASSET$EXT" --version | grep -F -- "$VERSION"
+          "dist/$ASSET$EXT" --version | tr -d '\r' | grep -Fx -- "nsyte $VERSION"
           "dist/$ASSET$EXT" --help
           bytes=$(wc -c < "dist/$ASSET$EXT" | tr -d '[:space:]')
           echo "Uncompressed $ASSET$EXT is $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           cp "dist/$ASSET$EXT" "dist/$ASSET-$VERSION$EXT"
-          if [[ "${{ inputs.compress }}" == "true" ]]; then
-            cp "dist/$ASSET$EXT" "dist/$ASSET-compressed-$VERSION$EXT"
-          fi
+          cp "dist/$ASSET$EXT" "dist/$ASSET-compressed-$VERSION$EXT"
 
       # Forcing UPX on Mach-O produces executables that can fail at launch.
       # Keep the existing macOS download names backed by the tested native file.
       - name: Compress with UPX
         id: pack
-        if: inputs.compress && runner.os != 'macOS'
+        if: runner.os != 'macOS'
         continue-on-error: true
         run: |
           version=5.3.1
@@ -160,11 +133,10 @@ jobs:
           compressed="dist/$ASSET-compressed-$VERSION$EXT"
           "$work/$tool" --best --lzma "$compressed"
           "$work/$tool" -t "$compressed"
-          "$compressed" --version | grep -F -- "$VERSION"
+          "$compressed" --version | tr -d '\r' | grep -Fx -- "nsyte $VERSION"
           "$compressed" --help > /dev/null
 
       - name: Verify compressed executable or restore the native copy
-        if: inputs.compress
         env:
           PACK_OUTCOME: ${{ steps.pack.outcome }}
         run: |
@@ -180,14 +152,13 @@ jobs:
             echo "::error::UPX reported success but did not reduce the executable size."
             exit 1
           fi
-          "$compressed" --version | grep -F -- "$VERSION"
+          "$compressed" --version | tr -d '\r' | grep -Fx -- "nsyte $VERSION"
           bytes=$(wc -c < "$compressed" | tr -d '[:space:]')
           echo "Download $ASSET-compressed$EXT is $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           ls -lh dist/
 
       - uses: actions/upload-artifact@v7
-        if: inputs.upload
         with:
-          name: ${{ matrix.name }}-binaries
-          path: dist/nsyte-*
+          name: next-${{ matrix.name }}-binaries
+          path: dist/nsyte-*-${{ steps.version.outputs.version }}*
           if-no-files-found: error

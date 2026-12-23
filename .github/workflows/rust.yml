@@ -1,0 +1,121 @@
+name: Next
+
+# This file lives on rust. A push there works even while main has no Next workflows.
+on:
+  pull_request:
+    branches: [rust, feat/rust-port]
+  push:
+    branches: [rust]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Next release safeguards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check the recorded main revision
+        run: ./scripts/check-next-base.sh
+      - name: Validate source package recipes
+        run: |
+          for recipe in packages/aur/*/PKGBUILD packages/debian/build-deb.sh; do
+            bash -n "$recipe"
+          done
+      - run: deno task test:packaging
+      - run: deno task check-doc-drift
+
+  coverage:
+    uses: ./.github/workflows/rust-coverage.yml
+
+  build:
+    uses: ./.github/workflows/rust-build.yml
+
+  site:
+    name: Build and verify Next downloads and docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm install --global pnpm@11.3.0
+      - run: ./scripts/build-site.sh
+      - run: node --test scripts/next-site.test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: next-site
+          path: dist/rust/
+          if-no-files-found: error
+          retention-days: 7
+
+  package:
+    name: Check the assembled prerelease
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: next-*-binaries
+          merge-multiple: true
+          path: artifacts
+      - run: ./scripts/release.sh --check
+      - run: cd artifacts && sha256sum --strict --check SHA256SUMS
+
+  publish:
+    name: Publish Next prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/rust' && github.repository == 'sandwichfarm/nsyte'
+    needs: [checks, coverage, package, site]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      deploy: ${{ steps.release.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: next-*-binaries
+          merge-multiple: true
+          path: artifacts
+      - name: Publish once per Stable tag and verify downloads
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/release.sh --publish
+
+  deploy:
+    name: Deploy only /rust/
+    needs: publish
+    if: needs.publish.outputs.deploy == 'true' && github.ref == 'refs/heads/rust' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: next-site
+          path: dist/rust
+      - name: Upload the checked preview without touching the root site
+        env:
+          BUNNY_STORAGE_PASSWORD: ${{ secrets.BUNNY_STORAGE_PASSWORD }}
+          BUNNY_ACCESS_KEY: ${{ secrets.BUNNY_ACCESS_KEY }}
+        run: ./scripts/deploy-next.sh

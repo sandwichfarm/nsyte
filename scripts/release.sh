@@ -1,56 +1,64 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Publish only from the isolated Next job. Local runs can prepare and check the same artifacts.
+set -euo pipefail
 
-# Script to trigger a release using GitHub CLI
-# Usage: ./scripts/release.sh [version] [--draft]
+version=$(node scripts/next.mjs version)
+tag="v$version"
+stable="${tag%-rust}"
+repo=sandwichfarm/nsyte
 
-set -e
-
-# Check if gh CLI is installed
-if ! command -v gh &> /dev/null; then
-    echo "❌ GitHub CLI (gh) is not installed."
-    echo "   Install it with: brew install gh"
-    echo "   Then authenticate: gh auth login"
-    exit 1
+if [[ "$#" != 1 || ( "$1" != --check && "$1" != --publish ) ]]; then
+  echo "Usage: scripts/release.sh --check | --publish (rust CI only)" >&2
+  exit 1
 fi
 
-# Check authentication
-if ! gh auth status &> /dev/null; then
-    echo "❌ Not authenticated with GitHub CLI."
-    echo "   Run: gh auth login"
-    exit 1
+node scripts/next.mjs checksums
+files=$(node scripts/next.mjs files)
+assets=(artifacts/SHA256SUMS)
+while IFS= read -r file; do
+  assets+=("artifacts/$file")
+done <<< "$files"
+
+if [[ "$1" == --check ]]; then
+  echo "Verified release files for $tag"
+  exit 0
 fi
 
-# Get version from argument or prompt
-VERSION=""
-DRAFT="false"
-for arg in "$@"; do
-    if [[ "$arg" == "--draft" ]]; then
-        DRAFT="true"
-    elif [[ -n "$VERSION" || "$arg" == -* ]]; then
-        echo "Usage: ./scripts/release.sh [version] [--draft]" >&2
-        exit 1
-    else
-        VERSION=$arg
-    fi
+if [[ "${GITHUB_REPOSITORY:-}" != "$repo" || "${GITHUB_EVENT_NAME:-}" != push ||
+      "${GITHUB_REF:-}" != refs/heads/rust || "${GITHUB_SHA:-}" != "$(git rev-parse HEAD)" ]]; then
+  echo "Next releases require a push to $repo's rust branch at the checked-out commit." >&2
+  exit 1
+fi
+
+# A rerun of an old job must never replace a newer release or its website.
+current=$(gh api "repos/$repo/git/ref/heads/rust" --jq .object.sha)
+latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+if [[ "$current" != "$GITHUB_SHA" || "$latest" != "$stable" ]]; then
+  echo "No publication. Current rust is $current and Stable is $latest."
+  exit 0
+fi
+
+# GitHub squash-merges the sync PRs. Verify the tracked main commit and source,
+# since the original Stable commit need not occur in rust's own history.
+./scripts/check-next-base.sh
+git merge-base --is-ancestor "refs/tags/$stable" "$(cat .github/next-base)"
+if git show-ref --verify --quiet "refs/tags/$tag"; then
+  echo "$tag already exists. Keeping its original binaries."
+else
+  gh release create "$tag" "${assets[@]}" --repo "$repo" \
+    --target "$GITHUB_SHA" --prerelease --latest=false \
+    --title "nsyte Next $tag" --notes-file .github/next-release.md
+fi
+
+# Do not link the website to a missing, incomplete, draft or Stable release.
+release=$(gh release view "$tag" --repo "$repo" --json tagName,isDraft,isPrerelease,assets)
+jq -e --arg tag "$tag" \
+  '.tagName == $tag and .isDraft == false and .isPrerelease == true' <<< "$release" >/dev/null
+for asset in "${assets[@]}"; do
+  jq -e --arg name "${asset##*/}" \
+    'any(.assets[]; .name == $name and .size > 0)' <<< "$release" >/dev/null || {
+      echo "Missing or empty $asset in $tag" >&2
+      exit 1
+    }
 done
-if [ -z "$VERSION" ]; then
-    read -r -p "Enter version number (e.g., 1.0.0): " VERSION
-fi
-VERSION=${VERSION#v}
-
-echo "🚀 Triggering release workflow for v${VERSION}"
-echo "   Draft: ${DRAFT}"
-echo ""
-
-# Trigger the workflow
-gh workflow run release.yml \
-    -f version="${VERSION}" \
-    -f draft="${DRAFT}"
-
-echo "✅ Workflow triggered!"
-echo ""
-echo "📊 Monitor progress at:"
-echo "   $(gh repo view --json url -q .url)/actions"
-echo ""
-echo "Or check status with:"
-echo "   gh run list --workflow=release.yml"
+echo "deploy=true" >> "$GITHUB_OUTPUT"
