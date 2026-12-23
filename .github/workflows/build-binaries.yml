@@ -152,7 +152,8 @@ jobs:
             if [[ "$RUNNER_OS" == Linux ]]; then
               tar -xJf "$archive" "$tool"
             else
-              unzip -q "$archive" "$tool"
+              # Windows runners include Python but Git Bash may lack unzip.
+              python -m zipfile -e "$archive" .
               chmod +x "$tool"
             fi
           )
