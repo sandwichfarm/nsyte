@@ -1,100 +1,87 @@
-# Release Process
+# Releasing nsyte
 
-Releases use [changesets](https://github.com/changesets/changesets) and run automatically from
-`main`. Nobody tags or bumps versions by hand.
+**Stable** is the production CLI. **Next** is the opt-in Rust preview. These names describe CLI
+release channels. Both channels support the same nsite protocols.
 
-## Overview
+|               | Stable                                                    | Next                                                                 |
+| ------------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
+| Source        | `main`, TypeScript/Deno                                   | `rust`, native Rust                                                  |
+| Version       | `vX.Y.Z`                                                  | `vX.Y.Z-rust`                                                        |
+| GitHub        | Regular release, eligible for Latest                      | Prerelease, explicitly excluded from Latest                          |
+| Downloads     | [Installer](https://nsyte.run/), packages, JSR            | [Direct downloads](https://nsyte.run/next/) and checksums            |
+| Documentation | [/docs/](https://nsyte.run/docs/)                         | [/next/docs/](https://nsyte.run/next/docs/), excluded from indexing  |
+| Automation    | `changesets.yml` → `release.yml` → `publish-packages.yml` | `rust.yml`, `rust-build.yml`, `rust-coverage.yml` and `rust-nix.yml` |
 
-```
-PR + .changeset/*.md ──merge──▶ main ──changesets.yml──▶ "Version Packages" PR
-                                                          (package.json, deno.json, CHANGELOG.md)
-Version Packages PR ──merge──▶ main ──changesets.yml──▶ release.yml (workflow_call)
-                                                          ├─ build binaries (linux, macOS x2, windows)
-                                                          ├─ publish to JSR
-                                                          ├─ create tag + GitHub release
-                                                          │    (body = CHANGELOG.md section)
-                                                          └─ dispatch publish-packages.yml
-```
+## Stable owns the version
 
-## 1. Every PR adds a changeset
+Follow the [Stable release process](https://github.com/sandwichfarm/nsyte/blob/main/RELEASE.md) for
+changesets, the Version Packages PR, Deno binaries, JSR and package publishing. The Stable installer
+continues to use `releases/latest`. Its location, command and install paths stay the same.
+
+Keep the reference source, lockfile, imports and base version aligned with the commit recorded in
+`.github/next-base`. Follow [Syncing from main](CONTRIBUTING.md#syncing-from-main) after Stable
+changes. A new Next build is published once for each corresponding **published** Stable release.
+Additional pushes validate the branch and refresh the preview site without replacing existing
+binaries.
+
+## Next release sequence
+
+1. Open a PR into `rust`. Next tests the reference CLI, enforces native coverage, tests and builds
+   the four native targets, assembles the assets and builds the site. PRs have read-only access. The
+   Nix matrix checks packaging changes independently.
+2. On a push to `rust`, the same checks run before release. Only the publish job has
+   `contents: write`. Each disposable build checkout appends `-rust` to the base version before
+   compiling. The suffix appears in the tag, filenames and output of `nsyte --version`. Keep
+   committed versions unsuffixed.
+3. `scripts/release.sh --publish` confirms this is the current `rust` tip and that GitHub Latest
+   matches the recorded Stable version. The Stable tag must be an ancestor of the pinned main
+   snapshot. A stale run or pending Stable release skips publication.
+4. The workflow uses `GITHUB_TOKEN` to create a
+   [GitHub prerelease](https://cli.github.com/manual/gh_release_create) at the tested commit with
+   `--prerelease --latest=false`. No JSR publish, package dispatch, standard tag or Stable badge
+   update is part of this job. An existing tag is never moved.
+5. Before each upload, including a deployment retry, the read-only verification step checks the
+   current branch tip, Stable tag and public prerelease with all nine assets again. The job uploads
+   the tested site artifact under `nsyte/next/` on Bunny and purges only
+   [the preview prefix](https://bunny.net/docs/cdn/purge-cache). It uses the repository's
+   `BUNNY_STORAGE_PASSWORD` and `BUNNY_ACCESS_KEY`. The Stable site and nsite mirrors link to the
+   canonical preview URL. Their deployments remain under `main`.
+
+There is one standard file and one compressed variant for each platform. For example, the Linux
+files for `v0.29.2-rust` are `nsyte-linux-0.29.2-rust` and `nsyte-linux-compressed-0.29.2-rust`.
+`SHA256SUMS` covers all eight files. Linux targets glibc 2.28. Linux and Windows fall back to the
+regular executable when UPX or its startup test fails. Both macOS names serve the regular file.
+
+## Verification and recovery
 
 ```bash
-npx @changesets/cli          # choose patch / minor / major and write a user-facing summary
-npx @changesets/cli --empty  # for CI, docs, tests or refactors that should not release
+./scripts/check-next-base.sh
+deno task version --check
+deno task test:packaging
+deno task site:build
+node --test scripts/next-site.test.mjs
+./scripts/release-status.sh
 ```
 
-The `changeset check` workflow fails PRs that have none. The summary is copied into `CHANGELOG.md`
-and into the GitHub release body, so write it for users.
+- **Pending Stable release.** After the Stable tag is public and marked Latest, rerun the Next
+  workflow on the current `rust` tip. If Stable has advanced, sync that release first.
+- **Failed build.** Fix the failing test or build, or retry a transient runner failure. No tag is
+  created until the checks and artifact assembly pass.
+- **Missing or incomplete release.** Inspect the tag and release in GitHub before retrying. A
+  partial upload can leave a draft. Verify its target and checksums against the run artifacts. Keep
+  published files immutable. Never turn a Next prerelease into a regular release.
+- **Failed deployment.** Rerun the failed job while the site artifact is available. If it has
+  expired, rerun the whole workflow on the current tip. An existing complete release is reused.
+  Confirm the site links use `/releases/download/vX.Y.Z-rust/` and Stable's installer still selects
+  the unsuffixed tag.
+- **Bad preview.** Withdraw the affected download links, point testers to Stable and deliver the fix
+  with the next synchronized version. Keep `/docs/` and the installer in place.
 
-`@changesets/changelog-github` adds the PR link, the commit and a "Thanks @author" to each entry. To
-credit a different PR (for example when you add a changeset after the fact), start the summary with
-these lines:
+## Eventual cutover
 
-```md
----
-"@nsyte/cli": patch
----
-
-pr: #171 commit: 1971555 author: @dskvr
-
-What changed, for users.
-```
-
-## 2. The Version Packages PR
-
-On every push to `main`, `.github/workflows/changesets.yml` runs `changesets/action`. If changesets
-are pending, it opens or updates a PR titled **Version Packages** on `changeset-release/main`. That
-PR runs `npm run version-packages`, which:
-
-1. `changeset version`: bumps `package.json`, writes `CHANGELOG.md` and deletes the consumed
-   changesets.
-2. `scripts/sync-version.ts --from-package`: copies the version into `deno.json`.
-3. `deno fmt CHANGELOG.md`.
-
-The PR is opened with `GITHUB_TOKEN`, so GitHub does not start CI on it. To run CI anyway, close and
-reopen the PR.
-
-## 3. Merging releases
-
-When the Version Packages PR is merged, `changesets.yml` runs again. No changesets are pending, and
-`deno.json` holds a version with no `v<version>` tag, so it calls `release.yml` with that version.
-`release.yml` builds and uploads the binaries, publishes to JSR, then creates the tag on the merge
-commit along with the GitHub release. The release notes come from
-`scripts/changelog-section.ts <version>`, followed by the install instructions. Finally it
-dispatches `publish-packages.yml` (AUR, Homebrew, Scoop, winget, Nix).
-
-On any push where the `deno.json` version is already tagged, nothing is released.
-
-## Version source of truth
-
-`deno.json` is the version the CLI reports (`src/version.ts` imports it) and the version JSR
-publishes. `package.json` is private and exists only for changesets. The `version-packages` script
-keeps the two in step, and `changesets.yml` fails if they ever disagree.
-
-`package.json` deliberately has no dependencies. If it had any, Deno would record them in
-`deno.lock`, and the Nix build (which only sees `deno.json`, `deno.lock` and `src/`) would reject
-the lockfile. The changesets packages are pinned in `changesets.yml` and `changeset-check.yml`
-instead (`@changesets/cli@2.31.1`, `@changesets/changelog-github@0.5.2`). Locally, use
-`npx @changesets/cli`. To run `npm run version-packages` locally, first run
-`npm install --no-save --no-package-lock` with the same two packages.
-
-`deno.json` sets `"nodeModulesDir": "none"` so that the root `package.json` does not switch Deno to
-a local `node_modules` directory.
-
-## Manual fallbacks
-
-- **Re-run a failed release:** re-run the failed jobs of the `changesets` run, or run **Actions →
-  build & release → Run workflow** with the version (`replace_release` replaces an existing GitHub
-  release).
-- **Tag push:** pushing a `v*` tag still triggers `release.yml`.
-- **Package managers only:** run `publish-packages.yml` with the tag and the package manager.
-
-See `docs/RELEASING.md` for package-manager secrets and troubleshooting.
-
-## Tasks
-
-| Command                    | Purpose                                                   |
-| -------------------------- | --------------------------------------------------------- |
-| `npx @changesets/cli`      | Add a changeset to the current branch.                    |
-| `npm run version-packages` | What the Version Packages PR runs. Rarely needed locally. |
-| `deno task version <ver>`  | Set the `deno.json` version by hand (recovery only).      |
+Keep the channels separate until maintainers explicitly approve the switch. Review reports from
+testers, command and terminal parity, storage migration, platform coverage and rollback first. For
+the cutover, use a dedicated PR against `main` to change the regular release builder and the public
+docs together. Preserve install paths, package names, project configuration and existing tags.
+Retire preview automation and direct old preview URLs to the appropriate Stable pages after the new
+release is verified. Decide the future of JSR separately.

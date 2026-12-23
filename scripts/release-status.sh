@@ -1,29 +1,7 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Script to check release workflow status
-# Usage: ./scripts/release-status.sh
-
-set -e
-
-# Check if gh CLI is installed
-if ! command -v gh &> /dev/null; then
-    echo "❌ GitHub CLI (gh) is not installed."
-    echo "   Install it with: brew install gh"
-    exit 1
-fi
-
-echo "📊 Recent Release Workflow Runs:"
-echo ""
-
-# List recent runs
-gh run list --workflow="Build and Release" --limit 5
-
-echo ""
-echo "To view details of a specific run:"
-echo "   gh run view [RUN_ID]"
-echo ""
-echo "To watch a run in progress:"
-echo "   gh run watch [RUN_ID]"
-echo ""
-echo "To download artifacts from a run:"
-echo "   gh run download [RUN_ID]"
+# New workflows on a non-default branch may not appear in the workflow picker.
+gh run list --repo sandwichfarm/nsyte --branch rust --event push --limit 25 \
+  --json workflowName,status,conclusion,url \
+  --jq '.[] | select(.workflowName == "Next") | [.status, .conclusion, .url] | @tsv'

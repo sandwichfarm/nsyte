@@ -1,0 +1,8 @@
+10 |                                                           nsyte browse
+12 |                                                Select a nostr identity to browse:
+14 |                                                        Enter npub manually
+15 |                                             ────────────────────────────────────────
+16 |                                                    Generate a new private key
+17 |                                                   Use an existing private key
+18 |                                                      Connect to NSEC bunker
+30 |                                               ↑/↓ Navigate • ENTER Select • q Quit

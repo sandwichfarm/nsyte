@@ -1,0 +1,78 @@
+[package]
+name = "nsyte"
+version = "0.29.2"
+edition = "2024"
+description = "Publish your site to Nostr and Blossom servers"
+repository = "https://github.com/sandwichfarm/nsyte"
+license = "MIT"
+default-run = "nsyte"
+
+[lib]
+path = "rust/lib.rs"
+
+[[bin]]
+name = "nsyte"
+path = "rust/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+base64 = "0.22"
+bech32 = "0.11"
+brotli = "8"
+chrono = "0.4"
+crossterm = { version = "0.29", features = ["event-stream"] }
+fancy-regex = "0.16"
+flate2 = "1"
+fluent-uri = "0.4.1"
+futures-util = "0.3"
+hex = "0.4"
+hostname = "0.4"
+icu_collator = "2"
+nostr = { version = "0.44.8", features = ["all-nips"] }
+percent-encoding = "2"
+qrcode = { version = "0.14", default-features = false }
+rand = "0.8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "gzip", "deflate", "brotli"] }
+ring = "0.17"
+# Temporary pin to hzrd149/rustic-applesauce#13 for lossless finite relay
+# responses during bursty sync. Switch to a release containing the fix.
+rustic-applesauce = { git = "https://github.com/hzrd149/rustic-applesauce", rev = "69478fc3a90c288198099e6629e8d5a00f34ac99" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+strsim = "0.11"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+unicode-segmentation = "1"
+unicode-width = "0.2"
+url = "2"
+walkdir = "2"
+zeroize = "1"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+keyring = { version = "3.6", features = ["apple-native", "windows-native"] }
+
+[target.'cfg(windows)'.dependencies]
+crossterm_winapi = "0.9.1"
+
+[dev-dependencies]
+axum = { version = "0.8", features = ["ws"] }
+negentropy = "0.5.3"
+portable-pty = "0.9"
+tokio = { version = "1", features = ["test-util"] }
+tokio-tungstenite = "0.30"
+vt100 = "0.16"
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+lto = "thin"

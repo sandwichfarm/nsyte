@@ -1,6 +1,6 @@
 ---
 title: serve
-description: Build and serve local nsite files for development
+description: Serve local nsite files for development
 ---
 
 # `nsyte serve`
@@ -49,13 +49,9 @@ Serves files from the `./public` directory instead of the current directory.
 
 ## What It Does
 
-The serve command:
-
-1. **Resolves the directory**: Defaults to the current working directory; override with `-d, --dir`
-2. **Starts an HTTP server**: Listens on the chosen port (default `8080`) on `localhost`
-3. **Serves files with directory listing enabled**: Files are served via Deno's standard `serveDir`
-   helper, which sets MIME types automatically and renders an index for directories without an
-   `index.html`
+The server listens on the loopback interface and serves the directory selected with `--dir`. It sets
+the file's content type and shows a directory listing when there is no `index.html`. Run your static
+site generator first if your project needs a build step.
 
 ## Use Cases
 

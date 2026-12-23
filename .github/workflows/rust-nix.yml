@@ -1,25 +1,32 @@
-name: Nix
+name: Next Nix
 
 on:
   push:
+    branches: [rust]
     paths:
-      - ".github/workflows/nix.yml"
+      - ".github/workflows/rust-nix.yml"
       - "flake.lock"
       - "flake.nix"
       - "nix/**"
       - "deno.json"
-      - "deno.lock"
-      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust/**"
+      - "tests/**"
+      - "src/schemas/**"
   pull_request:
+    branches: [rust, feat/rust-port]
     paths:
-      - ".github/workflows/nix.yml"
+      - ".github/workflows/rust-nix.yml"
       - "flake.lock"
       - "flake.nix"
       - "nix/**"
       - "deno.json"
-      - "deno.lock"
-      - "src/**"
-  workflow_dispatch:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust/**"
+      - "tests/**"
+      - "src/schemas/**"
 
 permissions:
   contents: read
@@ -40,7 +47,7 @@ jobs:
           - system: aarch64-darwin
             runner: macos-26
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout source
         uses: actions/checkout@v7

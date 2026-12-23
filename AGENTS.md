@@ -6,62 +6,71 @@
 sites to the Nostr network and Blossom blob storage servers for decentralized, censorship-resistant
 hosting.
 
-**Tech Stack**: TypeScript/Deno, Nostr protocol, Blossom storage, Cliffy CLI framework, Applesauce
-Nostr libraries
+Stable ships from `main`. This branch tracks the Next preview. Base Next work on `rust` and target
+`rust` in PRs. Shared changes land on `main` first. See [CONTRIBUTING.md](CONTRIBUTING.md) to sync.
+The current production installer and package managers select Stable.
 
-## Build/Test/Lint Commands
+`rust/` contains the native CLI (Rust 2024, Tokio, rustic-applesauce). `src/` contains the
+TypeScript CLI published to JSR (Deno, Cliffy, Applesauce). Keep the command names, aliases,
+options, exit codes, terminal output, project files and event formats consistent across both. The
+native binary must run without a JavaScript runtime.
 
-### Running Tests
+## Build, test and lint
+
+### Rust CLI
+
+Use stable Rust with Cargo, rustfmt and Clippy. Keep `Cargo.lock` checked in.
 
 ```bash
-deno test                                    # Run all tests
-deno test --allow-all --no-check             # Run with full permissions (standard)
-deno task test                               # Run all tests (uses task config)
-deno task test:unit                          # Run only unit tests
-deno task test:integration                   # Run only integration tests
+cargo run --locked -- --help
+cargo build --locked --release               # target/release/nsyte (.exe on Windows)
+cargo test --locked
+cargo test --locked --lib manifest::         # one module
+cargo test --locked --test parity            # reference help and argument parsing
+cargo test --locked --test offline           # reference output and preview files
+cargo test --locked --test documentation     # native CLI vs. docs and examples
+cargo fmt --check
+cargo clippy --locked --all-targets
+```
 
-# Run a single test file
+Use temporary project directories, disposable credentials and local test servers for network tests.
+The native CLI accepts comma-separated `NSYTE_DISCOVERY_RELAYS`, `NSYTE_BROADCAST_RELAYS` and
+`NSYTE_DEFAULT_SERVERS` to override the built-in lists. An empty value disables that list. These
+overrides do not replace URLs in a project's configuration or explicit flags.
+
+### Deno tasks and compatibility CLI
+
+Use Deno 2.x for repository tasks, reference tests and JSR. The `dev`, `test` and `compile` tasks
+target Rust. Use the `:deno` tasks for the TypeScript implementation.
+
+```bash
+deno task dev:deno --help
+deno task test:deno
+deno task test:unit:deno
+deno task test:integration:deno
+deno task test:packaging
 deno test --allow-all --no-check tests/unit/logger_test.ts
-
-# Run tests matching a pattern
-deno test --allow-all --no-check tests/unit/*_test.ts
-
-# Run with coverage
-deno task coverage
-deno task coverage:report                    # Generate coverage badge
-```
-
-### Building
-
-```bash
-deno task compile                            # Compile for current platform
-deno task compile:all                        # Compile for all platforms
-deno task compile:linux                      # Compile for Linux
-deno task compile:macos                      # Compile for macOS
-deno task compile:windows                    # Compile for Windows
-```
-
-### Linting & Formatting
-
-```bash
-deno fmt                                     # Format all files
-deno fmt --check                             # Check formatting without changes
-deno lint                                    # Lint all TypeScript files
-deno lint --rules                            # List available lint rules
-```
-
-### Running Locally
-
-```bash
-deno task dev                                # Run with standard permissions
-deno run --allow-all src/cli.ts [command]    # Run with full control
+deno task coverage:deno
+deno task check-doc-drift
+deno fmt --check
+deno lint
 ```
 
 ## Code Style Guidelines
 
-### Formatting
+### Rust
 
-Use `deno fmt` for all formatting. Run `deno fmt` before committing.
+- Use `cargo fmt`, snake_case modules and functions, and PascalCase types.
+- Return errors with context. Preserve CLI exit codes and keep diagnostics out of binary stdout.
+- Keep command handlers asynchronous. Reuse shared argument parsing, signing, relay, file and
+  terminal helpers.
+- Place unit tests alongside the module and process-level tests under `tests/`.
+
+### TypeScript
+
+#### Formatting
+
+Run `deno fmt` on changed TypeScript, JSON and Markdown files before committing.
 
 - **Files**: kebab-case (`config-validator.ts`, `browse-loader.ts`)
 - **Functions**: camelCase (`createLogger`, `getUserOutboxes`)
@@ -69,7 +78,7 @@ Use `deno fmt` for all formatting. Run `deno fmt` before committing.
 - **Constants**: UPPER_SNAKE_CASE for true constants (`NSYTE_BROADCAST_RELAYS`)
 - **Private module vars**: camelCase with descriptive names
 
-### Error Handling
+#### Error Handling
 
 - **Network operations**: Use try/catch blocks
 - **User-facing errors**: Provide clear, actionable messages
@@ -86,13 +95,13 @@ try {
 }
 ```
 
-### Async/Await
+#### Async/Await
 
 - Use async/await for all asynchronous operations (no raw promises/callbacks)
 - Yield to event loop during long operations: `await new Promise((r) => setTimeout(r, 0))`
 - Don't block the event loop in UI code
 
-### Logging
+#### Logging
 
 - Create logger per module: `const log = createLogger("module-name");`
 - Use appropriate levels: `log.debug()`, `log.info()`, `log.warn()`, `log.error()`
@@ -101,45 +110,52 @@ try {
 
 ### Documentation
 
-- **JSDoc comments** for exported functions and complex logic
+- Use Rust doc comments or JSDoc for exported functions and complex logic
 - Mark deprecated functions with `@deprecated`
 - Command reference pages live in `docs/usage/commands/<command>.md`; the agent skill lives in
   `skills/nsyte/SKILL.md` (installable via `npx skills add sandwichfarm/nsyte`)
-- `deno task check-doc-drift` gates source ↔ docs ↔ skill alignment (commands, flags, env vars,
-  bundled config schema). Run it after changing anything in `src/commands/`, `src/schemas/`,
-  `docs/usage/commands/`, or `skills/`
+- Run `deno task check-doc-drift` for command, flag, environment and schema changes. It checks the
+  TypeScript reference against the command pages and skills. Run
+  `cargo test --locked --test documentation` to check the native CLI against the docs.
 
 ## Architecture Patterns
 
 ### Project Structure
 
 ```
-src/
+rust/
+├── main.rs        # Native binary entry point
+├── lib.rs         # Module exports and shared services
+├── cli.rs         # Argument parsing and command dispatch
+├── cli/           # Command declarations, parser and help output
+├── model.rs       # Shared file, config and event types
+└── *.rs           # Command implementations and shared services
+src/               # TypeScript reference and JSR package
 ├── commands/       # CLI command implementations
 ├── lib/           # Core functionality (nostr, config, auth, files, etc.)
 ├── ui/            # Terminal UI components (progress, status, formatters)
 └── types.ts       # Shared type definitions
 tests/
-├── unit/          # Unit tests
-└── integration/   # Integration tests
+├── *.rs           # Native CLI integration tests
+├── unit/          # TypeScript unit tests
+└── integration/   # TypeScript integration tests
 docs/usage/commands/   # One reference page per command (checked by the drift gate)
 skills/nsyte/          # Agent skill (SKILL.md + references/ + assets/config.schema.json)
 ```
 
-### Key Patterns
+### TypeScript Patterns
 
-- **Commands**: Export `registerXCommand(program: Command)` function
+- Export `registerXCommand()` from each command module.
 - **State management**: Module-level state with clear initialization
 - **Signer factory**: Use `createSigner()` for authentication abstraction
 - **Display manager**: Use `getDisplayManager()` for interactive/non-interactive modes
-- **Secrets storage**: Use `SecretsManager` for secure credential storage (keychain on
-  macOS/Windows, encrypted files on Linux)
+- Use `SecretsManager` to store credentials through the configured platform backend.
 
 ### Security
 
 - **Never log private keys or secrets**
-- Use `truncateString()` when displaying pubkeys/hashes
-- Store sensitive data in secure storage (SecretsManager)
+- Use the UI truncation helpers when displaying pubkeys and hashes
+- Store sensitive data through the platform storage backend
 - Clear sensitive data from memory when done
 
 ## Pull Requests & Changesets
@@ -156,31 +172,26 @@ npx @changesets/cli --empty  # CI, docs, tests or refactors that should not be r
   what changed and why they care, not how it was implemented.
 - Bump rules (pre-1.0): `patch` for fixes and small behaviour changes, `minor` for new commands,
   flags or notable features, `major` only for an intentional 1.0 or breaking release.
-- Don't edit `version` in `deno.json` or `package.json`, and don't edit `CHANGELOG.md` by hand. The
-  Version Packages PR does that.
+- Stable version bumps belong on `main`. On `rust`, synchronize the base version with
+  `deno task version --from-package` after a sync.
 - To credit a different PR, commit or author than the one that adds the changeset, start the summary
   with `pr: #123`, `commit: abc1234` and `author: @name` lines, one per line.
 
 ## Release Procedure
 
-Releases are automated (see `RELEASE.md`):
+Follow [RELEASE.md](RELEASE.md). Only `main` runs the Stable release process. The Next workflow runs
+on PRs into `rust` and on pushes there. A checked push can publish a single `vX.Y.Z-rust` prerelease
+for a matching Stable tag. Keep the suffix out of tracked manifests. Never dispatch JSR, package
+manager or main site jobs for a preview.
 
-1. PRs with changesets merge to `main`. `.github/workflows/changesets.yml` opens or updates a
-   **Version Packages** PR. That PR bumps `package.json`, syncs `deno.json` and writes
-   `CHANGELOG.md`.
-2. Merging the Version Packages PR releases. The same workflow sees that the `deno.json` version has
-   no tag and calls `release.yml`. That workflow builds the binaries, publishes to JSR, creates the
-   tag and the GitHub release (whose body is the `CHANGELOG.md` section), and dispatches
-   `publish-packages.yml`.
-
-Don't tag or push releases by hand. `deno.json` stays the version source of truth for the CLI.
-`package.json` exists only so changesets can track the version, and `deno.json` sets
-`"nodeModulesDir": "none"` so Deno ignores it.
+Next publishes only `/next/` and `/next/docs/`. Keep the preview pages out of search indexes. Run
+`deno task site:build` and `node --test scripts/next-site.test.mjs` for site changes. Use
+`deno task test:packaging` to exercise the installer, release and deployment offline.
 
 ## Publishing & Compatibility
 
 - Ensure `deno publish --dry-run` passes before merging a Version Packages PR
-- Support latest Deno 2.x
+- Support stable Rust and the latest Deno 2.x for the JSR package
 - Test cross-platform (Linux, macOS, Windows)
 - No `deno.land/x` imports (breaks JSR)
 - Applesauce core 7.1 supplies `nostr-tools ^2.26.0` for large NIP-44 bunker signing payloads. Keep

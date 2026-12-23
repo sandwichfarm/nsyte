@@ -29,6 +29,9 @@ The most common command you'll use is `deploy`. This command publishes your webs
 configured relays and servers.
 
 ```bash
+# Inspect the unsigned events before publishing
+nsyte deploy ./dist --dry-run
+
 # Basic deploy
 nsyte deploy ./dist
 
@@ -66,7 +69,7 @@ This will show:
 To download your published files:
 
 ```bash
-nsyte download ./backup
+nsyte download --output ./backup
 ```
 
 This is useful for:
@@ -174,7 +177,7 @@ nsyte ci
 3. Use in your pipeline:
 
 ```bash
-nsyte deploy ./dist --sec $NBUNK_SECRET
+nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 ```
 
 ## Next Steps

@@ -151,9 +151,10 @@ Outputs: `status` (`success` / `failure`) and `nsyte_version_used`.
 ## Any CI: pinned binary
 
 Use this for GitLab CI, Woodpecker, Drone, Jenkins, a plain shell script, or on GitHub when you need
-commands other than `deploy`. Download the release asset for the runner, verify it runs, then call
-nsyte directly. Asset names: `nsyte-linux-<ver>`, `nsyte-macos-arm64-<ver>`,
-`nsyte-macos-x64-<ver>`, `nsyte-windows-<ver>.exe`.
+commands other than `deploy`. Download the standalone executable for the runner and verify it runs.
+The native CLI needs neither Deno nor a Rust toolchain on the runner. The version numbers below
+illustrate the URL format. Pin the version you have tested. Release asset names include
+`nsyte-linux-<ver>`, `nsyte-macos-arm64-<ver>`, `nsyte-macos-x64-<ver>`, `nsyte-windows-<ver>.exe`.
 
 ### Pipeline steps
 
@@ -187,7 +188,9 @@ yours. Never echo the variable or pass a literal.
     chmod +x /usr/local/bin/nsyte
 - run: nsyte scan ./dist --scan-level high --quiet
 - run: nsyte validate
-- run: nsyte deploy ./dist --non-interactive --sec "${{ secrets.NBUNK_SECRET }}"
+- run: nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
+  env:
+    NBUNK_SECRET: ${{ secrets.NBUNK_SECRET }}
 ```
 
 ### GitLab CI

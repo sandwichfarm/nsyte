@@ -7,7 +7,7 @@
 interface CoverageData {
   totalPercentage: number;
   linePercentage: number;
-  branchPercentage: number;
+  branchPercentage: number | null;
 }
 
 async function getCoverageData(): Promise<CoverageData> {
@@ -107,13 +107,15 @@ function parseLcovCoverageData(lcovContent: string): CoverageData {
     }
   }
 
-  const linePercentage = totalLinesFound > 0 ? (totalLinesHit / totalLinesFound) * 100 : 0;
+  if (!totalLinesFound) throw new Error("LCOV contains no instrumented lines.");
+  const linePercentage = (totalLinesHit / totalLinesFound) * 100;
+  // Stable Rust's LLVM coverage may omit branches entirely.
   const branchPercentage = totalBranchesFound > 0
     ? (totalBranchesHit / totalBranchesFound) * 100
-    : 0;
-
-  // Total coverage is weighted average (70% lines, 30% branches)
-  const totalPercentage = linePercentage * 0.7 + branchPercentage * 0.3;
+    : null;
+  const totalPercentage = branchPercentage === null
+    ? linePercentage
+    : linePercentage * 0.7 + branchPercentage * 0.3;
 
   return {
     totalPercentage,
@@ -182,61 +184,87 @@ function getColorForCoverage(percentage: number): string {
   return "#e05d44"; // red
 }
 
-function generateBadgeSVG(label: string, percentage: number): string {
-  const color = getColorForCoverage(percentage);
-  const percentageText = `${percentage.toFixed(1)}%`;
+function formatPercentage(percentage: number | null): string {
+  if (percentage === null) return "N/A";
+  // Avoid displaying 100.0% while an instrumented line or branch is missing.
+  return `${(percentage < 100 ? Math.min(percentage, 99.9) : percentage).toFixed(1)}%`;
+}
+
+function generateBadgeSVG(label: string, percentage: number | null): string {
+  const color = percentage === null ? "#9f9f9f" : getColorForCoverage(percentage);
+  const percentageText = formatPercentage(percentage);
 
   // Calculate text widths (approximate)
   const labelWidth = label.length * 7 + 10;
   const valueWidth = percentageText.length * 8 + 10;
   const totalWidth = labelWidth + valueWidth;
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${totalWidth}" height="20" role="img" aria-label="${label}: ${percentageText}">
+  // Use the same layout as the checked-in assets so regeneration is idempotent.
+  function textPair(value: string, start: number, width: number): string {
+    const x = (start + width / 2) * 10;
+    const length = (width - 10) * 10;
+    return `    <text
+      aria-hidden="true"
+      x="${x}"
+      y="150"
+      fill="#010101"
+      fill-opacity=".3"
+      transform="scale(.1)"
+      textLength="${length}"
+    >${value}</text>
+    <text x="${x}" y="140" transform="scale(.1)" fill="#fff" textLength="${length}">${value}</text>`;
+  }
+
+  return `<svg
+  xmlns="http://www.w3.org/2000/svg"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
+  width="${totalWidth}"
+  height="20"
+  role="img"
+  aria-label="${label}: ${percentageText}"
+>
   <title>${label}: ${percentageText}</title>
   <linearGradient id="s" x2="0" y2="100%">
-    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
-    <stop offset="1" stop-opacity=".1"/>
+    <stop offset="0" stop-color="#bbb" stop-opacity=".1" />
+    <stop offset="1" stop-opacity=".1" />
   </linearGradient>
   <clipPath id="r">
-    <rect width="${totalWidth}" height="20" rx="3" fill="#fff"/>
+    <rect width="${totalWidth}" height="20" rx="3" fill="#fff" />
   </clipPath>
   <g clip-path="url(#r)">
-    <rect width="${labelWidth}" height="20" fill="#555"/>
-    <rect x="${labelWidth}" width="${valueWidth}" height="20" fill="${color}"/>
-    <rect width="${totalWidth}" height="20" fill="url(#s)"/>
+    <rect width="${labelWidth}" height="20" fill="#555" />
+    <rect x="${labelWidth}" width="${valueWidth}" height="20" fill="${color}" />
+    <rect width="${totalWidth}" height="20" fill="url(#s)" />
   </g>
-  <g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" text-rendering="geometricPrecision" font-size="110">
-    <text aria-hidden="true" x="${
-    (labelWidth * 10) / 2
-  }" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${
-    (labelWidth - 10) * 10
-  }">${label}</text>
-    <text x="${(labelWidth * 10) / 2}" y="140" transform="scale(.1)" fill="#fff" textLength="${
-    (labelWidth - 10) * 10
-  }">${label}</text>
-    <text aria-hidden="true" x="${
-    labelWidth * 10 + (valueWidth * 10) / 2
-  }" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)" textLength="${
-    (valueWidth - 10) * 10
-  }">${percentageText}</text>
-    <text x="${
-    labelWidth * 10 + (valueWidth * 10) / 2
-  }" y="140" transform="scale(.1)" fill="#fff" textLength="${
-    (valueWidth - 10) * 10
-  }">${percentageText}</text>
+  <g
+    fill="#fff"
+    text-anchor="middle"
+    font-family="Verdana,Geneva,DejaVu Sans,sans-serif"
+    text-rendering="geometricPrecision"
+    font-size="110"
+  >
+${textPair(label, 0, labelWidth)}
+${textPair(percentageText, labelWidth, valueWidth)}
   </g>
-</svg>`;
+</svg>
+`;
 }
 
 async function main() {
   try {
-    // Get coverage data
-    const coverageData = await getCoverageData();
+    // The branch gate must read this run's native LCOV, never a fallback report.
+    const requireBranches = Deno.args.includes("--require-branches");
+    const coverageData = requireBranches
+      ? parseLcovCoverageData(await Deno.readTextFile("test-output/coverage.lcov"))
+      : await getCoverageData();
 
     console.log(`Coverage Summary:`);
-    console.log(`  Total:  ${coverageData.totalPercentage.toFixed(1)}%`);
-    console.log(`  Lines:  ${coverageData.linePercentage.toFixed(1)}%`);
-    console.log(`  Branch: ${coverageData.branchPercentage.toFixed(1)}%`);
+    console.log(`  Total:  ${formatPercentage(coverageData.totalPercentage)}`);
+    console.log(`  Lines:  ${formatPercentage(coverageData.linePercentage)}`);
+    console.log(`  Branch: ${formatPercentage(coverageData.branchPercentage)}`);
+    if (requireBranches && coverageData.branchPercentage !== 100) {
+      throw new Error("Branch coverage must be measured and complete.");
+    }
 
     // Generate badge SVGs
     const totalBadge = generateBadgeSVG("coverage", coverageData.totalPercentage);

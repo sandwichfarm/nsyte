@@ -27,8 +27,8 @@ nsyte status [path] [options]
 - `-r, --relays <relays>` — The nostr relays to use (comma separated)
 - `--sec <secret>` — Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
   64-char hex)
-- `--prompt-sec` — Prompt for the signing secret at runtime instead of
-  `--sec` (keeps it out of shell history)
+- `--prompt-sec` — Prompt for the signing secret at runtime instead of `--sec` (keeps it out of
+  shell history)
 - `-p, --pubkey <npub>` — The public key to inspect (npub, hex, or NIP-05 identifier like
   `name@domain.com`)
 - `-d, --name <name>` — The site identifier for named sites (kind 35128). If not provided, inspects
@@ -63,6 +63,11 @@ Filter to a single directory:
 ```bash
 nsyte status assets/
 ```
+
+The example below shows two manifest versions on three local relays. Each of the three Blossom
+servers has all 17 files in the latest manifest.
+
+![Status report showing manifest history and file availability](../../assets/rust/status.png)
 
 ## See Also
 

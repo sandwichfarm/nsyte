@@ -1,7 +1,7 @@
 # JSR Publishing Setup
 
-This guide explains how to set up automatic publishing to JSR (JavaScript Registry) when creating
-releases.
+Only `main` publishes the Stable TypeScript CLI from `src/cli.ts` to `@nsyte/cli`. Next prereleases
+run without JSR or Deno. See [the channel guide](../RELEASE.md).
 
 ## Prerequisites
 
@@ -38,34 +38,30 @@ using OIDC.
 
 ### 3. Package Configuration
 
-Ensure your `deno.json` includes:
-
-```json
-{
-  "name": "@nsyte/cli",
-  "version": "0.20.2",
-  "exports": "./src/cli.ts"
-}
-```
-
-The workflow automatically updates the version to match the Git tag when publishing.
+The root `deno.json` declares the package name `@nsyte/cli` and exports `./src/cli.ts`. The Version
+Packages PR on `main` synchronizes the JSR manifest and private changesets package.
 
 ## How It Works
 
-1. **Tag Push**: When you push a tag like `v1.0.0`, the workflow triggers
-2. **Version Update**: The workflow updates `deno.json` to match the tag version
-3. **OIDC Auth**: GitHub Actions authenticates with JSR using OIDC (no token needed)
-4. **Publish**: The package is published to JSR
-5. **GitHub Release**: Binary releases are created with installation instructions
+1. After a Version Packages PR merges, `changesets.yml` invokes `release.yml` with the version in
+   `deno.json`.
+2. `release.yml` builds the Stable binaries with Deno.
+3. The JSR job checks for an existing version. For a new version, it runs a dry run and uses GitHub
+   Actions OIDC to publish the TypeScript package unless the workflow is in dry-run mode.
+4. The GitHub release job publishes the Stable binaries and dispatches package updates.
+
+To install the JSR package, use
+
+```bash
+deno install -A -f -g -n nsyte jsr:@nsyte/cli
+```
 
 ## Troubleshooting
 
 ### Package Already Exists Error
 
-If you get an error that the package already exists with that version:
-
-- JSR doesn't allow republishing the same version
-- Increment your version number and create a new tag
+JSR versions are immutable. The workflow skips an existing version when retrying a release. Use a
+changeset for a new release.
 
 ### Authentication Errors
 
@@ -82,25 +78,6 @@ Test the publish process without actually publishing:
 ```bash
 deno publish --dry-run
 ```
-
-## Manual Publishing
-
-If needed, you can manually publish from your local machine:
-
-```bash
-# Ensure you're logged in to JSR
-deno publish
-```
-
-Note: Manual publishing requires authentication via browser.
-
-## Benefits of JSR Publishing
-
-1. **Cross-Runtime Support**: Works with Deno, Node.js, Bun, and browsers
-2. **TypeScript Native**: Publishes TypeScript directly, no build step needed
-3. **Documentation**: Auto-generates documentation from your code
-4. **Provenance**: Links packages to their source code and build process
-5. **No Token Management**: OIDC eliminates the need for managing secrets
 
 ## Additional Resources
 

@@ -1,53 +1,70 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Publish only from the isolated Next job. Local runs can prepare and check the same artifacts.
+set -euo pipefail
 
-# Script to trigger a release using GitHub CLI
-# Usage: ./scripts/release.sh [version] [--draft]
+version=$(node scripts/next.mjs version)
+tag="v$version"
+stable="${tag%-rust}"
+repo=sandwichfarm/nsyte
 
-set -e
-
-# Check if gh CLI is installed
-if ! command -v gh &> /dev/null; then
-    echo "❌ GitHub CLI (gh) is not installed."
-    echo "   Install it with: brew install gh"
-    echo "   Then authenticate: gh auth login"
-    exit 1
+if [[ "$#" != 1 || ( "$1" != --check && "$1" != --publish && "$1" != --verify ) ]]; then
+  echo "Usage: scripts/release.sh --check | --publish | --verify" >&2
+  exit 1
 fi
 
-# Check authentication
-if ! gh auth status &> /dev/null; then
-    echo "❌ Not authenticated with GitHub CLI."
-    echo "   Run: gh auth login"
-    exit 1
+# The read-only deploy job has only the site artifact. Recheck the live release
+# there, since a deploy-only retry can reuse a previous publish job's outputs.
+if [[ "$1" != --verify ]]; then
+  node scripts/next.mjs checksums
+fi
+files=$(node scripts/next.mjs files)
+assets=(artifacts/SHA256SUMS)
+while IFS= read -r file; do
+  assets+=("artifacts/$file")
+done <<< "$files"
+
+if [[ "$1" == --check ]]; then
+  echo "Verified release files for $tag"
+  exit 0
 fi
 
-# Get version from argument or prompt
-VERSION=${1:-}
-if [ -z "$VERSION" ]; then
-    read -p "Enter version number (e.g., 1.0.0): " VERSION
+if [[ "${GITHUB_REPOSITORY:-}" != "$repo" || "${GITHUB_EVENT_NAME:-}" != push ||
+      "${GITHUB_REF:-}" != refs/heads/rust || "${GITHUB_SHA:-}" != "$(git rev-parse HEAD)" ]]; then
+  echo "Next releases require a push to $repo's rust branch at the checked-out commit." >&2
+  exit 1
 fi
 
-# Remove v prefix if present
-VERSION=${VERSION#v}
-
-# Check if --draft flag is present
-DRAFT="false"
-if [[ "$2" == "--draft" ]] || [[ "$1" == "--draft" ]]; then
-    DRAFT="true"
+# A rerun of an old job must never replace a newer release or its website.
+current=$(gh api "repos/$repo/git/ref/heads/rust" --jq .object.sha)
+latest=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+if [[ "$current" != "$GITHUB_SHA" || "$latest" != "$stable" ]]; then
+  echo "No publication. Current rust is $current and Stable is $latest."
+  exit 0
 fi
 
-echo "🚀 Triggering release workflow for v${VERSION}"
-echo "   Draft: ${DRAFT}"
-echo ""
+if [[ "$1" == --publish ]]; then
+  # GitHub squash-merges the sync PRs. The original Stable commit need not
+  # occur in rust's own history, so check the recorded main snapshot.
+  ./scripts/check-next-base.sh
+  git merge-base --is-ancestor "refs/tags/$stable" "$(cat .github/next-base)"
+  if git show-ref --verify --quiet "refs/tags/$tag"; then
+    echo "$tag already exists. Keeping its original binaries."
+  else
+    gh release create "$tag" "${assets[@]}" --repo "$repo" \
+      --target "$GITHUB_SHA" --prerelease --latest=false \
+      --title "nsyte Next $tag" --notes-file .github/next-release.md
+  fi
+fi
 
-# Trigger the workflow
-gh workflow run "Build and Release" \
-    -f version="${VERSION}" \
-    -f draft="${DRAFT}"
-
-echo "✅ Workflow triggered!"
-echo ""
-echo "📊 Monitor progress at:"
-echo "   $(gh repo view --json url -q .url)/actions"
-echo ""
-echo "Or check status with:"
-echo "   gh run list --workflow='Build and Release'"
+# Do not link the website to a missing, incomplete, draft or Stable release.
+release=$(gh release view "$tag" --repo "$repo" --json tagName,isDraft,isPrerelease,assets)
+jq -e --arg tag "$tag" \
+  '.tagName == $tag and .isDraft == false and .isPrerelease == true' <<< "$release" >/dev/null
+for asset in "${assets[@]}"; do
+  jq -e --arg name "${asset##*/}" \
+    'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$release" >/dev/null || {
+      echo "Missing, incomplete or empty $asset in $tag" >&2
+      exit 1
+    }
+done
+echo "deploy=true" >> "$GITHUB_OUTPUT"

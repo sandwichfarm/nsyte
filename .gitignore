@@ -37,3 +37,4 @@ docs/.vitepress/cache/
 *.tmp
 *.bak
 SUMMARY.md
+/target/

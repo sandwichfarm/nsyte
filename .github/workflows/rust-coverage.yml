@@ -1,0 +1,60 @@
+name: Next coverage
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  deno:
+    name: Test JSR compatibility package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno task test:deno
+
+  test:
+    name: Run Tests & Generate Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt,clippy
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - name: Lint native code
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # Only the branch instrumentation needs nightly. Release jobs build and
+      # test the native binaries on stable Rust.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2026-12-18
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Require coverage of every native line, function and branch
+        run: deno task coverage:branches
+
+      - name: Upload native coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: next-coverage
+          path: test-output/coverage.lcov
+          if-no-files-found: error

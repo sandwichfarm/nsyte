@@ -1,6 +1,6 @@
 ---
 title: Documentation
-description: Complete documentation for nsyte - publish your site to nostr and blossom servers
+description: Test the native nsyte CLI alongside Stable.
 outline: false
 prev: false
 next: false

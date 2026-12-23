@@ -4,8 +4,6 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     nixpkgs-darwin.url = "github:NixOS/nixpkgs/nixpkgs-26.05-darwin";
-    deno2nix.url = "github:hzrd149/deno2nix";
-    deno2nix.inputs.nixpkgs.follows = "nixpkgs";
   };
 
   outputs =
@@ -13,7 +11,6 @@
       self,
       nixpkgs,
       nixpkgs-darwin,
-      deno2nix,
     }:
     let
       systems = [
@@ -30,19 +27,21 @@
           f system (
             import (if system == "x86_64-darwin" then nixpkgs-darwin else nixpkgs) {
               inherit system;
-              overlays = [ deno2nix.overlays.default ];
             }
           )
         );
 
-      # Include only files needed by `deno run src/cli.ts`, so unrelated
-      # repository changes cannot affect the package derivation.
+      # Keep the Rust package independent of the Deno runtime and its npm cache.
       src = nixpkgs.lib.fileset.toSource {
         root = ./.;
         fileset = nixpkgs.lib.fileset.unions [
           ./deno.json
-          ./deno.lock
-          ./src
+          ./Cargo.toml
+          ./Cargo.lock
+          ./rust
+          ./src/schemas
+          ./tests
+          ./LICENSE
         ];
       };
     in
@@ -68,11 +67,17 @@
       devShells = forAllSystems (
         _system: pkgs: {
           default = pkgs.mkShell {
-            packages = [ pkgs.deno ];
+            packages = with pkgs; [
+              cargo
+              rustc
+              rustfmt
+              clippy
+              deno
+            ];
 
             shellHook = ''
               echo "nsyte dev shell"
-              echo "  deno task dev"
+              echo "  cargo run --locked -- --help"
               echo "  nix build .#nsyte"
             '';
           };

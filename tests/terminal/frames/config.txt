@@ -1,0 +1,18 @@
+02 |                                                           nsyte config
+03 |Config: .nsite/config.json
+05 |  title             : Field Notes (editable)
+06 |  description       : A journal of trails, weather and fieldwork. (editable)
+07 |▶ relays            : [2 items] (expanded) (editable)
+08 |    relays[0]       : wss://relay.example.org/ (editable)
+09 |    relays[1]       : wss://mirror.example.org/ (editable)
+10 |    +               : <Add new item> (editable)
+11 |  servers           : [1 item] (editable)
+12 |  gatewayHostnames  : [1 item] (editable)
+13 |  fallback          : index.html (editable)
+14 |  publishRelayList  : true (editable)
+15 |  publishServerList : true (editable)
+16 |  publishProfile    : true (editable)
+17 |  profile           : {2 fields}
+28 |────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+29 |Array expanded
+30 |↑/↓ Navigate • ENTER Edit/Expand • DEL Delete • ESC Collapse all • s Save • q Quit

@@ -10,32 +10,18 @@ supported platform.
 
 ## Overview
 
-nsyte automatically selects the most secure storage method available on your platform:
-
-1. **Native Keychain** (preferred) - OS-managed encryption
-2. **Encrypted File Storage** (fallback) - AES-256-GCM encryption
-3. **Plain JSON** (emergency fallback) - Legacy compatibility with warnings
+The native CLI stores saved bunker credentials in the system keychain when available. It can also
+use an encrypted file. The file names and directories below are shared with the TypeScript CLI on
+JSR. An existing `secrets.json` is a legacy plaintext file. The native CLI attempts to migrate it
+and never writes new credentials there.
 
 ## macOS
 
 ### Native Keychain (Tier 1)
 
-**Implementation**: macOS Keychain Services via `security` command\
-**Location**: User's login keychain (`~/Library/Keychains/login.keychain-db`)\
-**Encryption**: Apple's hardware-backed encryption with Secure Enclave when available
-
-::: info Requirements
-
-- `security` command (included with macOS)
-- User keychain access (may prompt for password/Touch ID)
-:::
-
-**Security Benefits**:
-
-- Hardware-backed encryption on modern Macs
-- Integration with Touch ID/Face ID authentication
-- Protected by user's login keychain password
-- Automatic encryption key management
+The native CLI uses the macOS Keychain API for the `nsyte` service under your user account. The
+TypeScript CLI uses the `security` command. The keychain may prompt for access. If an existing
+connection is missing from the index, run `nsyte bunker migrate` and check `nsyte bunker list`.
 
 ### Encrypted Storage (Tier 2)
 
@@ -46,13 +32,13 @@ nsyte automatically selects the most secure storage method available on your pla
 
 - System hostname
 - Operating system (darwin)
-- Architecture (arm64/x86_64)
+- CPU architecture (`aarch64` or `x86_64`)
 - Username
 
-### Legacy Fallback (Tier 3)
+### Legacy storage
 
 **Location**: `~/Library/Application Support/nsyte/secrets.json`\
-**Security**: Plain text with warnings
+**Format**: Plaintext JSON for migration
 
 ---
 
@@ -60,23 +46,9 @@ nsyte automatically selects the most secure storage method available on your pla
 
 ### Native Keychain (Tier 1)
 
-**Implementation**: Windows Credential Manager via `cmdkey` and PowerShell\
-**Location**: User's credential store (`%LOCALAPPDATA%\Microsoft\Credentials\`)\
-**Encryption**: Windows Data Protection API (DPAPI)
-
-::: info Requirements
-
-- `cmdkey` command (included with Windows)
-- PowerShell for credential retrieval
-- User account access
-:::
-
-**Security Benefits**:
-
-- Protected by Windows DPAPI
-- Tied to user account and machine
-- Automatic encryption key management
-- Integration with Windows Hello when available
+The native CLI uses Windows Credential Manager for generic credentials named `nsyte:<account>`. It
+can use `cmdkey /list` to discover existing entries. Run the CLI as the user who saved the
+connection. The TypeScript CLI also uses PowerShell for retrieval.
 
 ### Encrypted Storage (Tier 2)
 
@@ -87,18 +59,20 @@ nsyte automatically selects the most secure storage method available on your pla
 
 - System hostname
 - Operating system (windows)
-- Architecture (x86_64/arm64)
+- CPU architecture (`x86_64` or `aarch64`)
 - Username (%USERNAME%)
 
-### Legacy Fallback (Tier 3)
+### Legacy storage
 
 **Location**: `%APPDATA%\nsite\secrets.json`\
-**Security**: Plain text with warnings
+**Format**: Plaintext JSON for migration
 
 ::: info Why `nsite` and not `nsyte` on Windows?
+
 The Windows config directory is named `nsite` (and the Linux one is `~/.config/nsite/`) for
 historical compatibility with the project's pre-rename storage layout. The macOS path uses `nsyte`.
-See `src/lib/secrets/utils.ts` for the source-of-truth path resolver.
+The path resolvers live in `rust/bunker/storage.rs` and `src/lib/secrets/utils.ts`.
+
 :::
 
 ---
@@ -116,6 +90,7 @@ See `src/lib/secrets/utils.ts` for the source-of-truth path resolver.
 - `secret-tool` command installed
 - Secret service running (GNOME Keyring, KDE Wallet, etc.)
 - D-Bus session
+
 :::
 
 **Installation**:
@@ -146,18 +121,20 @@ sudo pacman -S libsecret
 
 - System hostname
 - Operating system (linux)
-- Architecture (x86_64/arm64/etc.)
+- CPU architecture, such as `x86_64` or `aarch64`
 - Username ($USER)
 
-### Legacy Fallback (Tier 3)
+### Legacy storage
 
 **Location**: `~/.config/nsite/secrets.json`\
-**Security**: Plain text with warnings
+**Format**: Plaintext JSON for migration
 
 ::: info Why `nsite` and not `nsyte` on Linux?
+
 The Linux config directory is named `nsite` (and the Windows one is `%APPDATA%\nsite\`) for
 historical compatibility with the project's pre-rename storage layout. The macOS path uses `nsyte`.
-See `src/lib/secrets/utils.ts` for the source-of-truth path resolver.
+The path resolvers live in `rust/bunker/storage.rs` and `src/lib/secrets/utils.ts`.
+
 :::
 
 ---
@@ -179,27 +156,14 @@ AES-256-GCM encryption with platform-specific key derivation.
 4. **Monitor Access**: Check for unexpected keychain access prompts
 5. **Rotate Credentials**: Periodically rotate nbunksec strings
 
-### Threat Model
+### Encrypted file storage
 
-**Protected Against**:
-
-- Casual file system access
-- Basic malware file scanning
-- Accidental credential exposure in backups
-
-::: warning Not Protected Against
-
-- Malware with keychain/credential manager access
-- Physical access with user credentials
-- Advanced persistent threats with system-level access
-- Side-channel attacks on encryption
-:::
+The encrypted file uses the host name, OS, CPU architecture and user name for compatibility with
+existing credentials. If those values change, nsyte may be unable to read a saved connection. Keep
+the directory private and prefer the OS keychain when available.
 
 ### Migration Security
 
-When migrating from legacy plain-text storage:
-
-1. Secrets are read from JSON file
-2. Stored using secure backend
-3. Original file deleted only after successful migration
-4. Process is logged for audit purposes
+The native CLI removes a legacy plaintext file after all entries have migrated successfully. It
+retains the original on incomplete migration. If you see a warning, check the
+[troubleshooting guide](./security-troubleshooting.md) before making any changes to the store.
