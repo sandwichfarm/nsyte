@@ -22,8 +22,13 @@ fi
 
 echo "Bringing main changes from $base through $target onto $branch"
 git log --oneline "$base..$target"
-# Stable consumes its own release notes. Do not copy pending version bumps.
-changes=("$base" "$target" -- . ':(exclude).changeset/*.md')
+# Main consumes its own changesets. Contributor and release instructions describe
+# different processes on the two branches. Surface those changes for manual review.
+if ! git diff --quiet "$base" "$target" -- CONTRIBUTING.md RELEASE.md; then
+  echo "Review branch-specific instructions separately:"
+  git diff --stat "$base" "$target" -- CONTRIBUTING.md RELEASE.md
+fi
+changes=("$base" "$target" -- . ':(exclude).changeset/*.md' ':(exclude)CONTRIBUTING.md' ':(exclude)RELEASE.md')
 if ! git diff --quiet "${changes[@]}"; then
   if ! git diff --binary --full-index "${changes[@]}" | git apply --3way --index; then
     echo "Review the full diff and resolve conflicts before recording $target as the new base." >&2

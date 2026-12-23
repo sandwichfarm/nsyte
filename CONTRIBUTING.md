@@ -72,8 +72,10 @@ git diff --cached --stat
 ```
 
 The helper stages the net change since the recorded commit, leaving pending Stable changesets on
-`main`. It never pushes, tags or merges a PR. To sync through a specific published tag, pass it as
-the argument, for example `./scripts/sync-main.sh v0.29.2`.
+`main`. It reports changes to `CONTRIBUTING.md` and `RELEASE.md` separately. Review those by hand to
+keep the two branches' release instructions distinct. The helper never pushes, tags or merges a PR.
+To sync through a specific published tag, pass it as the argument, for example
+`./scripts/sync-main.sh v0.29.2`.
 
 1. Review the diff, including the CLI, tests, imports, help and public configuration. Resolve any
    conflicts. Preserve the Next tasks, release boundaries and docs paths. If the patch failed,

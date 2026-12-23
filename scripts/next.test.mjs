@@ -218,6 +218,8 @@ test("sync applies only new main changes and records the reviewed snapshot on a 
   git("switch", "-q", "main");
   write("src/cli.ts", "// new Stable behavior");
   write("deno.json", '{"version":"1.2.4"}');
+  write("CONTRIBUTING.md", "Contribute on main");
+  write("RELEASE.md", "Release to Stable");
   write(".changeset/pending.md", "Stable version bump");
   git("add", ".changeset/pending.md");
   commit();
@@ -230,7 +232,7 @@ test("sync applies only new main changes and records the reviewed snapshot on a 
   assert.equal(read(".github/next-base"), old);
   git("add", "work-in-progress");
   commit();
-  run("sync-main");
+  assert.match(run("sync-main").log, /Review branch-specific instructions/);
   assert.equal(read(".github/next-base").trim(), latest);
   assert.equal(read("src/cli.ts"), "// new Stable behavior");
   assert.equal(read("work-in-progress"), "uncommitted");
