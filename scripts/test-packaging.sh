@@ -58,6 +58,7 @@ fi
 printf 'SF:rust/main.rs\nLH:7\nLF:7\nBRH:2\nBRF:2\nend_of_record\n' > test-output/coverage.lcov
 deno task coverage:badge --require-branches
 grep -Fq 'branches: 100.0%' static/coverage-branches-badge.svg
+deno fmt --check static/coverage*.svg
 
 # Cargo normally reports an absolute executable path, which can include spaces.
 mkdir -p stubs "custom target"
