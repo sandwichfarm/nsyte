@@ -7,7 +7,10 @@ pkgdesc="Publish your site to nostr and blossom servers from the latest git sour
 arch=('x86_64')
 url="https://github.com/sandwichfarm/nsyte"
 license=('MIT')
-makedepends=('deno' 'git')
+depends=('gcc-libs' 'glibc')
+optdepends=('libsecret: store bunker credentials with Secret Service'
+            'xdg-utils: open sites in the default browser')
+makedepends=('cargo' 'git')
 provides=('nsyte')
 conflicts=('nsyte' 'nsyte-bin')
 source=('git+https://github.com/sandwichfarm/nsyte.git')
@@ -18,22 +21,18 @@ pkgver() {
   git describe --tags --long --abbrev=7 | sed 's/^v//;s/-/.r/;s/-/./'
 }
 
+prepare() {
+  cd "${srcdir}/nsyte"
+  cargo fetch --locked --target "${CARCH}-unknown-linux-gnu"
+}
+
 build() {
   cd "${srcdir}/nsyte"
-  deno compile --no-check \
-    --allow-run \
-    --allow-read \
-    --allow-write \
-    --allow-net \
-    --allow-env \
-    --allow-sys \
-    --target "${CARCH}-unknown-linux-gnu" \
-    --output dist/nsyte \
-    src/cli.ts
+  cargo build --frozen --release --bin nsyte --target-dir target
 }
 
 package() {
   cd "${srcdir}/nsyte"
-  install -Dm755 "dist/nsyte" "${pkgdir}/usr/bin/nsyte"
+  install -Dm755 "target/release/nsyte" "${pkgdir}/usr/bin/nsyte"
   install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }

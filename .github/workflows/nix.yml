@@ -8,8 +8,11 @@ on:
       - "flake.nix"
       - "nix/**"
       - "deno.json"
-      - "deno.lock"
-      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust/**"
+      - "tests/**"
+      - "src/schemas/**"
   pull_request:
     paths:
       - ".github/workflows/nix.yml"
@@ -17,8 +20,11 @@ on:
       - "flake.nix"
       - "nix/**"
       - "deno.json"
-      - "deno.lock"
-      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust/**"
+      - "tests/**"
+      - "src/schemas/**"
   workflow_dispatch:
 
 permissions:
@@ -40,7 +46,7 @@ jobs:
           - system: aarch64-darwin
             runner: macos-26
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout source
         uses: actions/checkout@v7

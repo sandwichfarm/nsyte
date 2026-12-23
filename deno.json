@@ -6,29 +6,37 @@
   "exports": "./src/cli.ts",
   "nodeModulesDir": "none",
   "tasks": {
-    "dev": "deno run --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys src/cli.ts",
-    "test": "deno test --allow-all --no-check",
-    "test:unit": "deno test --allow-all --no-check tests/unit/",
-    "test:integration": "deno test --allow-all --no-check tests/integration/",
-    "test:fast": "timeout 60 deno test --allow-all --no-check tests/unit/config_test.ts tests/unit/logger_test.ts",
+    "dev": "cargo run --locked --quiet --bin nsyte --",
+    "dev:deno": "deno run --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys src/cli.ts",
+    "test": "cargo test --locked",
+    "test:unit": "cargo test --locked --lib",
+    "test:integration": "cargo test --locked --test '*'",
+    "test:fast": "cargo test --locked --lib",
+    "test:packaging": "bash scripts/test-packaging.sh",
+    "test:deno": "deno test --allow-all --no-check",
+    "test:unit:deno": "deno test --allow-all --no-check tests/unit/",
+    "test:integration:deno": "deno test --allow-all --no-check tests/integration/",
+    "test:fast:deno": "timeout 60 deno test --allow-all --no-check tests/unit/config_test.ts tests/unit/logger_test.ts",
     "check-doc-drift": "deno run --allow-read scripts/check-doc-drift.ts",
     "check:nix": "deno task nix:check",
     "update:nix-hashes": "deno task nix:update",
-    "nix:check": "nix build path:.#denoDeps path:.#nsyte --no-link --print-build-logs && nix build path:.#denoDeps path:.#nsyte --no-link --rebuild --print-build-logs && nix flake check path:. --print-build-logs",
+    "nix:check": "nix flake check --print-build-logs && nix run .#nsyte -- --version",
     "nix:update": "deno run --allow-read --allow-write --allow-run=nix scripts/update-nix-hashes.ts && deno task nix:check",
-    "coverage": "deno test --allow-read --allow-write --allow-net --allow-env --allow-import --coverage=test-output/coverage --no-check",
-    "coverage:badge": "deno run --allow-read --allow-write --allow-run scripts/generate-coverage-badge.ts",
+    "coverage": "mkdir -p test-output && cargo llvm-cov --locked --lcov --output-path test-output/coverage.lcov && cargo llvm-cov report",
+    "coverage:deno": "deno test --allow-read --allow-write --allow-net --allow-env --allow-import --coverage=test-output/coverage --no-check",
+    "coverage:badge": "deno run --allow-read --allow-write --allow-run scripts/generate-coverage-badges.ts",
     "coverage:report": "deno task coverage && deno task coverage:badge",
     "version": "deno run --allow-read --allow-write --allow-env scripts/sync-version.ts",
-    "compile": "deno compile --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --output dist/nsyte src/cli.ts",
-    "compile:all": "deno task compile:linux && deno task compile:macos && deno task compile:windows",
-    "compile:linux": "deno compile --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-unknown-linux-gnu --output dist/nsyte-linux src/cli.ts",
-    "compile:macos": "deno compile --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-apple-darwin --output dist/nsyte-macos src/cli.ts",
-    "compile:windows": "deno compile --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-pc-windows-msvc --output dist/nsyte-windows.exe src/cli.ts",
-    "compile:linux:production": "deno compile --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-unknown-linux-gnu --output dist/nsyte-linux src/cli.ts",
-    "compile:macos:production": "deno compile --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-apple-darwin --output dist/nsyte-macos src/cli.ts",
-    "compile:windows:production": "deno compile --no-terminal --no-check --allow-run --allow-read --allow-write --allow-net --allow-env --allow-sys --target x86_64-pc-windows-msvc --output dist/nsyte-windows.exe src/cli.ts",
-    "compile:all:production": "deno task compile:linux:production && deno task compile:macos:production && deno task compile:windows:production",
+    "compile": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts",
+    "compile:all": "deno task compile:linux && deno task compile:macos && deno task compile:macos:arm64 && deno task compile:windows",
+    "compile:linux": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts linux",
+    "compile:macos": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts macos",
+    "compile:macos:arm64": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts macos-arm64",
+    "compile:windows": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts windows",
+    "compile:linux:production": "deno task compile:linux",
+    "compile:macos:production": "deno task compile:macos",
+    "compile:windows:production": "deno task compile:windows",
+    "compile:all:production": "deno task compile:all",
     "compress": "cp dist/nsyte dist/nsyte-compressed && upx --best --lzma dist/nsyte-compressed",
     "compress:linux": "cp dist/nsyte-linux dist/nsyte-linux-compressed && upx --best --lzma dist/nsyte-linux-compressed",
     "compress:macos": "cp dist/nsyte-macos dist/nsyte-macos-compressed && upx --best --lzma --force-macos dist/nsyte-macos-compressed",
@@ -39,7 +47,7 @@
     "build:compressed:macos": "deno task compile:macos:production && deno task compress:macos",
     "build:compressed:windows": "deno task compile:windows:production && deno task compress:windows",
     "build:compressed:all": "deno task compile:all:production && deno task compress:all",
-    "install": "deno task compile && chmod +x dist/nsyte && rm /usr/local/bin/nsyte && mv dist/nsyte /usr/local/bin/nsyte",
+    "install": "deno task compile && install -m 755 dist/nsyte /usr/local/bin/nsyte",
     "docs:build": "./scripts/build-docs.sh",
     "docs:dev": "./scripts/serve-docs.sh",
     "docs:serve": "./scripts/serve-docs.sh",
@@ -76,9 +84,14 @@
     "@scure/bip39": "npm:@scure/bip39@^2.4.0"
   },
   "publish": {
-    "exclude": [
-      ".changeset/",
-      "package.json"
+    "include": [
+      "deno.json",
+      "src/",
+      "README.md",
+      "LICENSE",
+      "CHANGELOG.md",
+      "static/nsyte-readme-header.png",
+      "static/coverage*.svg"
     ]
   },
   "fmt": {
@@ -87,7 +100,8 @@
     "semiColons": true,
     "singleQuote": false,
     "exclude": [
-      ".changeset/"
+      ".changeset/",
+      "target/"
     ]
   },
   "test": {

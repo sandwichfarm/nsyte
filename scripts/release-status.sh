@@ -16,7 +16,7 @@ echo "📊 Recent Release Workflow Runs:"
 echo ""
 
 # List recent runs
-gh run list --workflow="Build and Release" --limit 5
+gh run list --workflow=release.yml --limit 5
 
 echo ""
 echo "To view details of a specific run:"

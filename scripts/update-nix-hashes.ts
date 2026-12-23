@@ -1,66 +1,37 @@
 /**
- * Refresh the fixed-output hashes in nix/package.nix.
- *
- * Builds each target; on a fixed-output hash mismatch, writes the hash Nix reports ("got:") back
- * into nix/package.nix. A target that already builds is rebuilt with --rebuild to confirm the
- * stored hash still matches what is fetched today.
- *
- * Usage: deno task nix:update
+ * Update the Nix source hash for the Git revision pinned in Cargo.lock.
+ * The lockfile already supplies the checksums for registry crates.
+ * Run with `deno task nix:update` after updating rustic-applesauce.
  */
-
-const PACKAGE_FILE = "nix/package.nix";
-
-const TARGETS = [
-  { target: "path:.#denoDeps", attribute: "denoDepsHash" },
-];
-
-type BuildResult =
-  | { status: "ok" }
-  | { status: "mismatch"; hash: string }
-  | { status: "failed" };
-
-async function build(target: string, extraArgs: string[] = []): Promise<BuildResult> {
-  const { success, stderr } = await new Deno.Command("nix", {
-    args: ["build", target, "--no-link", "--print-build-logs", ...extraArgs],
-    stdout: "inherit",
-    stderr: "piped",
-  }).output();
-
-  const log = new TextDecoder().decode(stderr);
-  await Deno.stderr.write(stderr);
-  if (success) return { status: "ok" };
-
-  const hashes = [...log.matchAll(/got:\s+(sha256-[A-Za-z0-9+/=]+)/g)].map((m) => m[1]);
-  const hash = hashes.at(-1);
-  return hash ? { status: "mismatch", hash } : { status: "failed" };
+const cargoLock = await Deno.readTextFile("Cargo.lock");
+const dependency = cargoLock.split("[[package]]").find((entry) =>
+  entry.includes('name = "rustic-applesauce"')
+);
+const version = dependency?.match(/^version = "([^"]+)"$/m)?.[1];
+const revision = dependency?.match(
+  /^source = "git\+https:\/\/github\.com\/hzrd149\/rustic-applesauce[^#]*#([0-9a-f]{40})"$/m,
+)?.[1];
+if (!version || !revision) {
+  throw new Error("Cannot find the rustic-applesauce Git revision in Cargo.lock.");
 }
 
-async function replaceHash(attribute: string, hash: string): Promise<void> {
-  const source = await Deno.readTextFile(PACKAGE_FILE);
-  const pattern = new RegExp(`^(\\s*${attribute} = )"sha256-[^"]*";`, "gm");
-  const matches = source.match(pattern)?.length ?? 0;
-  if (matches !== 1) {
-    throw new Error(
-      `Expected exactly one ${attribute} assignment in ${PACKAGE_FILE}, found ${matches}`,
-    );
-  }
+const result = await new Deno.Command("nix", {
+  args: ["flake", "prefetch", "--json", `github:hzrd149/rustic-applesauce/${revision}`],
+  stderr: "inherit",
+}).output();
+if (!result.success) Deno.exit(result.code);
 
-  await Deno.writeTextFile(PACKAGE_FILE, source.replace(pattern, `$1"${hash}";`));
-  console.log(`Updated ${attribute} to ${hash}`);
+const { hash } = JSON.parse(new TextDecoder().decode(result.stdout));
+if (!/^sha256-[A-Za-z0-9+/]{43}=$/.test(hash)) {
+  throw new Error("Nix did not return a SHA-256 source hash.");
 }
 
-for (const { target, attribute } of TARGETS) {
-  console.log(`Checking ${target}`);
-
-  let result = await build(target);
-  if (result.status === "ok") result = await build(target, ["--rebuild"]);
-
-  if (result.status === "ok") {
-    console.log(`${target} hash is current`);
-  } else if (result.status === "mismatch") {
-    await replaceHash(attribute, result.hash);
-  } else {
-    console.error(`Failed to build ${target} without a fixed-output hash mismatch`);
-    Deno.exit(1);
-  }
+const path = "nix/package.nix";
+const source = await Deno.readTextFile(path);
+const entry = /"rustic-applesauce-[^"]+" = "sha256-[^"]+";/g;
+if (source.match(entry)?.length !== 1) {
+  throw new Error(`Expected one rustic-applesauce output hash in ${path}.`);
 }
+const updated = source.replace(entry, `"rustic-applesauce-${version}" = "${hash}";`);
+if (updated !== source) await Deno.writeTextFile(path, updated);
+console.log(`rustic-applesauce ${version} (${revision}) ${hash}`);

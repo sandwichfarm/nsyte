@@ -7,7 +7,7 @@
 interface CoverageData {
   totalPercentage: number;
   linePercentage: number;
-  branchPercentage: number;
+  branchPercentage: number | null;
 }
 
 async function getCoverageData(): Promise<CoverageData> {
@@ -107,13 +107,15 @@ function parseLcovCoverageData(lcovContent: string): CoverageData {
     }
   }
 
-  const linePercentage = totalLinesFound > 0 ? (totalLinesHit / totalLinesFound) * 100 : 0;
+  if (!totalLinesFound) throw new Error("LCOV contains no instrumented lines.");
+  const linePercentage = (totalLinesHit / totalLinesFound) * 100;
+  // Stable Rust's LLVM coverage may omit branches entirely.
   const branchPercentage = totalBranchesFound > 0
     ? (totalBranchesHit / totalBranchesFound) * 100
-    : 0;
-
-  // Total coverage is weighted average (70% lines, 30% branches)
-  const totalPercentage = linePercentage * 0.7 + branchPercentage * 0.3;
+    : null;
+  const totalPercentage = branchPercentage === null
+    ? linePercentage
+    : linePercentage * 0.7 + branchPercentage * 0.3;
 
   return {
     totalPercentage,
@@ -182,9 +184,13 @@ function getColorForCoverage(percentage: number): string {
   return "#e05d44"; // red
 }
 
-function generateBadgeSVG(label: string, percentage: number): string {
-  const color = getColorForCoverage(percentage);
-  const percentageText = `${percentage.toFixed(1)}%`;
+function formatPercentage(percentage: number | null): string {
+  return percentage === null ? "N/A" : `${percentage.toFixed(1)}%`;
+}
+
+function generateBadgeSVG(label: string, percentage: number | null): string {
+  const color = percentage === null ? "#9f9f9f" : getColorForCoverage(percentage);
+  const percentageText = formatPercentage(percentage);
 
   // Calculate text widths (approximate)
   const labelWidth = label.length * 7 + 10;
@@ -236,7 +242,7 @@ async function main() {
     console.log(`Coverage Summary:`);
     console.log(`  Total:  ${coverageData.totalPercentage.toFixed(1)}%`);
     console.log(`  Lines:  ${coverageData.linePercentage.toFixed(1)}%`);
-    console.log(`  Branch: ${coverageData.branchPercentage.toFixed(1)}%`);
+    console.log(`  Branch: ${formatPercentage(coverageData.branchPercentage)}`);
 
     // Generate badge SVGs
     const totalBadge = generateBadgeSVG("coverage", coverageData.totalPercentage);

@@ -5,11 +5,21 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "rust/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/test-coverage.yml"
+      - "scripts/generate-coverage-badges.ts"
       - "tests/**"
       - "deno.json"
   pull_request:
     paths:
       - "src/**"
+      - "rust/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/test-coverage.yml"
+      - "scripts/generate-coverage-badges.ts"
       - "tests/**"
       - "deno.json"
   workflow_dispatch:
@@ -23,6 +33,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  deno:
+    name: Test JSR compatibility package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno task test:deno
+
   test:
     name: Run Tests & Generate Coverage
     runs-on: ubuntu-latest
@@ -35,14 +55,31 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Run tests with coverage
-        run: deno task coverage
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview,rustfmt,clippy
 
-      - name: Generate LCOV report
-        run: deno coverage test-output/coverage --lcov > test-output/coverage.lcov
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
 
-      - name: Generate coverage badges
-        run: deno run --allow-read --allow-write --allow-run scripts/generate-coverage-badges.ts
+      - name: Lint native code
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@cargo-llvm-cov
+
+      - name: Run Rust tests and generate LCOV and badges
+        run: deno task coverage:report
+
+      - name: Require coverage of every native line and function
+        run: cargo llvm-cov report --fail-uncovered-lines 0 --fail-uncovered-functions 0
+
+      - name: Upload native coverage
+        uses: actions/upload-artifact@v7
+        with:
+          name: native-coverage
+          path: test-output/coverage.lcov
+          if-no-files-found: error
 
       - name: Upload badge artifacts
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'

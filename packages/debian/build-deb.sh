@@ -5,7 +5,11 @@ set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VERSION="${VERSION:-0.27.1}"
+VERSION="${VERSION:-$(sed -nE 's/^  "version": "([^"]+)",$/\1/p' "$PROJECT_ROOT/deno.json")}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.+-]+)?$ ]]; then
+    echo "Missing or invalid package version" >&2
+    exit 1
+fi
 PACKAGE_DIR="$SCRIPT_DIR/nsyte_${VERSION}_amd64"
 
 echo "Building nsyte Debian package v$VERSION..."
@@ -19,7 +23,7 @@ mkdir -p "$PACKAGE_DIR/usr/bin"
 mkdir -p "$PACKAGE_DIR/usr/share/doc/nsyte"
 
 # Copy control files
-cp "$SCRIPT_DIR/DEBIAN/control" "$PACKAGE_DIR/DEBIAN/"
+sed "s/^Version: .*/Version: $VERSION/" "$SCRIPT_DIR/DEBIAN/control" > "$PACKAGE_DIR/DEBIAN/control"
 cp "$SCRIPT_DIR/DEBIAN/postinst" "$PACKAGE_DIR/DEBIAN/"
 cp "$SCRIPT_DIR/DEBIAN/prerm" "$PACKAGE_DIR/DEBIAN/"
 
@@ -31,7 +35,9 @@ chmod 755 "$PACKAGE_DIR/DEBIAN/prerm"
 if [ ! -f "$PROJECT_ROOT/dist/nsyte-linux" ]; then
     echo "Building nsyte binary..."
     cd "$PROJECT_ROOT"
-    deno task compile:linux
+    cargo build --locked --release --bin nsyte --target x86_64-unknown-linux-gnu --target-dir target
+    mkdir -p dist
+    cp target/x86_64-unknown-linux-gnu/release/nsyte dist/nsyte-linux
 fi
 
 cp "$PROJECT_ROOT/dist/nsyte-linux" "$PACKAGE_DIR/usr/bin/nsyte"

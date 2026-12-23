@@ -70,7 +70,7 @@ jobs:
             NAMES=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || echo "")
             ALL_PRESENT=true
             for expected in $EXPECTED; do
-              if ! echo "$NAMES" | grep -qF "$expected"; then
+              if ! grep -Fxq -- "$expected" <<< "$NAMES"; then
                 ALL_PRESENT=false
                 break
               fi
@@ -392,7 +392,7 @@ jobs:
           - system: aarch64-darwin
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 60
     steps:
       - name: Checkout release source
         uses: actions/checkout@v7

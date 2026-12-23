@@ -1,0 +1,154 @@
+name: build native binaries
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Optional version or tag for a release build
+        type: string
+        default: ""
+      test:
+        description: Run the native test suite before packaging
+        type: boolean
+        default: false
+      upload:
+        description: Upload the release binaries
+        type: boolean
+        default: true
+      compress:
+        description: Include the traditional compressed assets
+        type: boolean
+        default: true
+    outputs:
+      version:
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            asset: nsyte-linux
+            extension: ""
+          - name: macos-intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            asset: nsyte-macos-x64
+            extension: ""
+          - name: macos-arm
+            runner: macos-26
+            target: aarch64-apple-darwin
+            asset: nsyte-macos-arm64
+            extension: ""
+          - name: windows
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset: nsyte-windows
+            extension: .exe
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASSET: ${{ matrix.asset }}
+      EXT: ${{ matrix.extension }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Verify the build version
+        id: version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ -n "$REQUESTED_VERSION" ]]; then
+            deno task version "$REQUESTED_VERSION"
+          else
+            deno task version --check
+          fi
+          version=$(deno eval 'console.log(JSON.parse(Deno.readTextFileSync("deno.json")).version)' | tr -d '\r')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Test native CLI
+        if: inputs.test
+        run: cargo test --locked
+
+      - name: Verify the native runner architecture
+        run: |
+          rustc -vV | grep -F 'host: ${{ matrix.target }}'
+
+      - name: Build Linux with the glibc 2.28 target and verify readelf version requirements
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zigbuild"
+          export PATH="$RUNNER_TEMP/zigbuild/bin:$PATH"
+          python -m pip install --only-binary=:all: cargo-zigbuild==0.23.0 ziglang==0.15.2
+          CARGO_ZIGBUILD_ZIG_PATH=$(python -c 'from importlib.resources import files; print(files("ziglang") / "zig")')
+          export CARGO_ZIGBUILD_ZIG_PATH
+          "$CARGO_ZIGBUILD_ZIG_PATH" version
+          cargo-zigbuild --version
+          deno run --allow-run=cargo,readelf --allow-read --allow-write=dist scripts/build-native.ts linux-portable
+
+      - name: Build macOS or Windows executable
+        if: runner.os != 'Linux'
+        run: |
+          cargo build --locked --release --bin nsyte
+          mkdir -p dist
+          cp "target/release/nsyte$EXT" "dist/$ASSET$EXT"
+
+      - name: Smoke test and prepare release filenames
+        run: |
+          "dist/$ASSET$EXT" --version | grep -F -- "$VERSION"
+          "dist/$ASSET$EXT" --help
+          cp "dist/$ASSET$EXT" "dist/$ASSET-$VERSION$EXT"
+          if [[ "${{ inputs.compress }}" == "true" ]]; then
+            cp "dist/$ASSET$EXT" "dist/$ASSET-compressed-$VERSION$EXT"
+          fi
+
+      - name: Compress with UPX
+        if: inputs.compress && runner.os != 'macOS'
+        continue-on-error: true
+        uses: svenstaro/upx-action@v3
+        with:
+          files: dist/${{ matrix.asset }}-compressed-${{ steps.version.outputs.version }}${{ matrix.extension }}
+          args: --best --lzma
+          strip: false
+
+      - name: Compress with UPX on macOS
+        if: inputs.compress && runner.os == 'macOS'
+        continue-on-error: true
+        run: |
+          brew install upx
+          upx --best --lzma --force-macos "dist/$ASSET-compressed-$VERSION"
+
+      - name: Verify compressed executable or restore the native copy
+        if: inputs.compress
+        run: |
+          compressed="dist/$ASSET-compressed-$VERSION$EXT"
+          if ! "$compressed" --version | grep -F -- "$VERSION"; then
+            echo "::warning::UPX output did not run. Shipping the standard executable under both names."
+            cp "dist/$ASSET$EXT" "$compressed"
+          fi
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.upload
+        with:
+          name: ${{ matrix.name }}-binaries
+          path: dist/nsyte-*
+          if-no-files-found: error

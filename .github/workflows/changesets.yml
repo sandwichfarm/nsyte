@@ -82,6 +82,9 @@ jobs:
         with:
           deno-version: v2.x
 
+      - name: Check CLI and package versions
+        run: deno task version --check
+
       - name: Install changesets
         # Pinned here instead of in package.json so deno.lock stays free of
         # Node-only tooling. Keep in sync with changeset-check.yml / changesets.yml.
