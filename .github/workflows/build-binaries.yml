@@ -125,25 +125,63 @@ jobs:
       # Forcing UPX on Mach-O produces executables that can fail at launch.
       # Keep the existing macOS download names backed by the tested native file.
       - name: Compress with UPX
+        id: pack
         if: inputs.compress && runner.os != 'macOS'
         continue-on-error: true
-        uses: svenstaro/upx-action@v3
-        with:
-          files: dist/${{ matrix.asset }}-compressed-${{ steps.version.outputs.version }}${{ matrix.extension }}
-          args: --best --lzma
-          strip: false
+        run: |
+          version=5.3.1
+          case "$RUNNER_OS" in
+            Linux)
+              archive="upx-$version-amd64_linux.tar.xz"
+              digest=a559745c9de96101f77cab4a71c396556181b748fcade73e51cc5a6268dcecad
+              tool="upx-$version-amd64_linux/upx"
+              ;;
+            Windows)
+              archive="upx-$version-win64.zip"
+              digest=9ff51d1646153b33e8c595b02a4f042fe76be6e7f0abcb752918373ac1f9af04
+              tool="upx-$version-win64/upx.exe"
+              ;;
+          esac
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          (
+            cd "$work"
+            curl --fail --location --retry 3 --silent --show-error --max-time 60 \
+              "https://github.com/upx/upx/releases/download/v$version/$archive" -o "$archive"
+            printf '%s  %s\n' "$digest" "$archive" | sha256sum --check -
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              tar -xJf "$archive" "$tool"
+            else
+              unzip -q "$archive" "$tool"
+              chmod +x "$tool"
+            fi
+          )
+          compressed="dist/$ASSET-compressed-$VERSION$EXT"
+          "$work/$tool" --best --lzma "$compressed"
+          "$work/$tool" -t "$compressed"
+          "$compressed" --version | grep -F -- "$VERSION"
+          "$compressed" --help > /dev/null
 
       - name: Verify compressed executable or restore the native copy
         if: inputs.compress
+        env:
+          PACK_OUTCOME: ${{ steps.pack.outcome }}
         run: |
+          native="dist/$ASSET$EXT"
           compressed="dist/$ASSET-compressed-$VERSION$EXT"
           if [[ "$RUNNER_OS" == macOS ]]; then
-            cmp "dist/$ASSET$EXT" "$compressed"
+            cmp "$native" "$compressed"
+          elif [[ "$PACK_OUTCOME" != success ]]; then
+            echo "::warning::UPX or its startup check failed. Shipping the standard executable under both names."
+            cp "$native" "$compressed"
+            chmod +x "$compressed"
+          elif [[ $(wc -c < "$compressed") -ge $(wc -c < "$native") ]]; then
+            echo "::error::UPX reported success but did not reduce the executable size."
+            exit 1
           fi
-          if ! "$compressed" --version | grep -F -- "$VERSION"; then
-            echo "::warning::UPX output did not run. Shipping the standard executable under both names."
-            cp "dist/$ASSET$EXT" "$compressed"
-          fi
+          "$compressed" --version | grep -F -- "$VERSION"
+          bytes=$(wc -c < "$compressed" | tr -d '[:space:]')
+          echo "Download $ASSET-compressed$EXT is $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           ls -lh dist/
 
       - uses: actions/upload-artifact@v7
