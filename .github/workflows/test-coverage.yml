@@ -57,7 +57,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: llvm-tools-preview,rustfmt,clippy
+          components: rustfmt,clippy
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
@@ -65,14 +65,18 @@ jobs:
       - name: Lint native code
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      # Only the branch instrumentation needs nightly. Release jobs build and
+      # test the native binaries on stable Rust.
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          toolchain: nightly-2026-12-18
+          components: llvm-tools-preview
+
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      - name: Run Rust tests and generate LCOV and badges
-        run: deno task coverage:report
-
-      - name: Require coverage of every native line and function
-        run: cargo llvm-cov report --show-missing-lines --fail-uncovered-lines 0 --fail-uncovered-functions 0
+      - name: Require coverage of every native line, function and branch
+        run: deno task coverage:branches
 
       - name: Upload native coverage
         uses: actions/upload-artifact@v7

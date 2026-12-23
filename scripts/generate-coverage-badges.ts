@@ -185,7 +185,9 @@ function getColorForCoverage(percentage: number): string {
 }
 
 function formatPercentage(percentage: number | null): string {
-  return percentage === null ? "N/A" : `${percentage.toFixed(1)}%`;
+  if (percentage === null) return "N/A";
+  // Avoid displaying 100.0% while an instrumented line or branch is missing.
+  return `${(percentage < 100 ? Math.min(percentage, 99.9) : percentage).toFixed(1)}%`;
 }
 
 function generateBadgeSVG(label: string, percentage: number | null): string {
@@ -236,13 +238,19 @@ function generateBadgeSVG(label: string, percentage: number | null): string {
 
 async function main() {
   try {
-    // Get coverage data
-    const coverageData = await getCoverageData();
+    // The branch gate must read this run's native LCOV, never a fallback report.
+    const requireBranches = Deno.args.includes("--require-branches");
+    const coverageData = requireBranches
+      ? parseLcovCoverageData(await Deno.readTextFile("test-output/coverage.lcov"))
+      : await getCoverageData();
 
     console.log(`Coverage Summary:`);
-    console.log(`  Total:  ${coverageData.totalPercentage.toFixed(1)}%`);
-    console.log(`  Lines:  ${coverageData.linePercentage.toFixed(1)}%`);
+    console.log(`  Total:  ${formatPercentage(coverageData.totalPercentage)}`);
+    console.log(`  Lines:  ${formatPercentage(coverageData.linePercentage)}`);
     console.log(`  Branch: ${formatPercentage(coverageData.branchPercentage)}`);
+    if (requireBranches && coverageData.branchPercentage !== 100) {
+      throw new Error("Branch coverage must be measured and complete.");
+    }
 
     // Generate badge SVGs
     const totalBadge = generateBadgeSVG("coverage", coverageData.totalPercentage);

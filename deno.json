@@ -26,6 +26,7 @@
     "coverage:deno": "deno test --allow-read --allow-write --allow-net --allow-env --allow-import --coverage=test-output/coverage --no-check",
     "coverage:badge": "deno run --allow-read --allow-write --allow-run scripts/generate-coverage-badges.ts",
     "coverage:report": "deno task coverage && deno task coverage:badge",
+    "coverage:branches": "mkdir -p test-output && cargo llvm-cov --locked --branch --lcov --output-path test-output/coverage.lcov && cargo llvm-cov report --branch --show-missing-lines --fail-uncovered-lines 0 --fail-uncovered-functions 0 && deno task coverage:badge --require-branches",
     "version": "deno run --allow-read --allow-write --allow-env scripts/sync-version.ts",
     "compile": "deno run --allow-run=cargo --allow-read --allow-write=dist scripts/build-native.ts",
     "compile:all": "deno task compile:linux && deno task compile:macos && deno task compile:macos:arm64 && deno task compile:windows",

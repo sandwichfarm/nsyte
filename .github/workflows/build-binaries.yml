@@ -115,6 +115,8 @@ jobs:
         run: |
           "dist/$ASSET$EXT" --version | grep -F -- "$VERSION"
           "dist/$ASSET$EXT" --help
+          bytes=$(wc -c < "dist/$ASSET$EXT" | tr -d '[:space:]')
+          echo "Uncompressed $ASSET$EXT is $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
           cp "dist/$ASSET$EXT" "dist/$ASSET-$VERSION$EXT"
           if [[ "${{ inputs.compress }}" == "true" ]]; then
             cp "dist/$ASSET$EXT" "dist/$ASSET-compressed-$VERSION$EXT"

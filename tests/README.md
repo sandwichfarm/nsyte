@@ -31,11 +31,20 @@ For Rust coverage, install `cargo-llvm-cov` and the `llvm-tools-preview` Rust co
 `deno task coverage` to write `test-output/coverage.lcov` and print the summary. Use
 `deno task coverage:report` to regenerate the coverage badges as well.
 
-CI requires all instrumented native lines and functions to run. Check the same thresholds locally
-after a coverage run with
-`cargo llvm-cov report --fail-uncovered-lines 0 --fail-uncovered-functions 0`. LLVM reports region
-coverage separately. Stable Rust does not currently emit branch counts for this build, so the branch
-badge shows `N/A`.
+Check every instrumented native line and function after a stable coverage run with
+`cargo llvm-cov report --fail-uncovered-lines 0 --fail-uncovered-functions 0`. Stable Rust does not
+emit branch counts for this build, so a badge produced from that report shows `N/A` for branches.
+
+CI measures branches with a pinned nightly toolchain. The check fails for missing branch counts or
+any uncovered line, function or branch. LLVM reports region coverage separately. To reproduce the CI
+check and regenerate all three badges, run
+
+```bash
+rustup toolchain install nightly-2026-12-18 --profile minimal --component llvm-tools-preview
+RUSTUP_TOOLCHAIN=nightly-2026-12-18 deno task coverage:branches
+```
+
+Normal builds and release tests use stable Rust.
 
 Use temporary working directories and test credentials. For local network fixtures, supply explicit
 relay and server arguments or a temporary project config. The native CLI also accepts

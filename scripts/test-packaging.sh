@@ -44,6 +44,20 @@ printf 'SF:rust/main.rs\nLH:7\nLF:10\nBRH:0\nBRF:0\nend_of_record\n' > test-outp
 deno task coverage:badge
 grep -Fq 'coverage: 70.0%' static/coverage-badge.svg
 grep -Fq 'branches: N/A' static/coverage-branches-badge.svg
+if deno task coverage:badge --require-branches; then
+    echo "Missing branch measurements passed the branch gate" >&2
+    exit 1
+fi
+printf 'SF:rust/main.rs\nLH:7\nLF:7\nBRH:3361\nBRF:3362\nend_of_record\n' > test-output/coverage.lcov
+deno task coverage:badge
+grep -Fq 'branches: 99.9%' static/coverage-branches-badge.svg
+if deno task coverage:badge --require-branches; then
+    echo "Incomplete branch coverage passed the branch gate" >&2
+    exit 1
+fi
+printf 'SF:rust/main.rs\nLH:7\nLF:7\nBRH:2\nBRF:2\nend_of_record\n' > test-output/coverage.lcov
+deno task coverage:badge --require-branches
+grep -Fq 'branches: 100.0%' static/coverage-branches-badge.svg
 
 # Cargo normally reports an absolute executable path, which can include spaces.
 mkdir -p stubs "custom target"
