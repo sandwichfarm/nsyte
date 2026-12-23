@@ -1,3 +1,4 @@
+import { filter, firstValueFrom, timeout } from "rxjs";
 import { colors } from "@cliffy/ansi/colors";
 import { relaySet } from "applesauce-core/helpers";
 import nsyte from "./root.ts";
@@ -7,14 +8,22 @@ import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { handleDryRunOutput, parseDryRunShowKinds } from "../lib/dry-run/mod.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
 import { createLogger } from "../lib/logger.ts";
-import { createSiteManifestTemplate } from "../lib/manifest.ts";
-import { NSYTE_BROADCAST_RELAYS } from "../lib/constants.ts";
+import {
+  createSiteManifestTemplate,
+  NSITE_NAME_SITE_KIND,
+  NSITE_ROOT_SITE_KIND,
+} from "../lib/manifest.ts";
+import { NSYTE_BROADCAST_RELAYS, RELAY_DISCOVERY_RELAYS } from "../lib/constants.ts";
 import { validateDTag } from "../lib/nip5a.ts";
-import { getUserBlossomServers, publishEventsToRelaysDetailed } from "../lib/nostr.ts";
+import {
+  getUserBlossomServers,
+  getUserOutboxes,
+  pool,
+  publishEventsToRelaysDetailed,
+} from "../lib/nostr.ts";
 import { parseRelayInput } from "../lib/utils.ts";
-import { parseCommaSeparated, resolveRelays } from "../lib/resolver-utils.ts";
+import { parseCommaSeparated } from "../lib/resolver-utils.ts";
 import { normalizeSiteIdentifier } from "../lib/site-identifier.ts";
-import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
 import { buildSiteGatewayUrls } from "../lib/site-url.ts";
 
 const log = createLogger("create");
@@ -60,6 +69,48 @@ export function formatCreateSuccessOutput(result: CreateSuccessOutput): string[]
     ...result.urls.map((url) => colors.blue(`URL: ${url}`)),
     colors.gray("The site has no files yet. Add one with 'nsyte put <local-file> <remote-path>'."),
   ];
+}
+
+/** Use the same destinations for the overwrite check and publication. */
+export function createPublishRelays(configured: string[], outboxes: string[]): string[] {
+  return configured.length
+    ? relaySet(configured, outboxes)
+    : relaySet(RELAY_DISCOVERY_RELAYS, NSYTE_BROADCAST_RELAYS, outboxes);
+}
+
+/** Only an explicit EOSE without a preceding event confirms that a relay has no manifest. */
+export async function hasExistingManifest(
+  relays: string[],
+  pubkey: string,
+  siteId?: string,
+  timeoutMs = 12_000,
+): Promise<boolean> {
+  const query = {
+    authors: [pubkey],
+    kinds: [siteId ? NSITE_NAME_SITE_KIND : NSITE_ROOT_SITE_KIND],
+    ...(siteId ? { "#d": [siteId] } : {}),
+    limit: 1,
+  };
+  const found = await Promise.all(relays.map(async (relay) => {
+    try {
+      const response = await firstValueFrom(
+        pool.relay(relay).req(query).pipe(
+          filter((message) => message.type !== "OPEN"),
+          timeout({ first: timeoutMs }),
+        ),
+      );
+      if (response.type === "EVENT") return true;
+      if (response.type === "EOSE") return false;
+      throw new Error("Relay closed the lookup before sending results.");
+    } catch (error) {
+      throw new Error(
+        `Could not check for an existing manifest on ${relay}: ${
+          getErrorMessage(error)
+        }. Retry or check your relay settings.`,
+      );
+    }
+  }));
+  return found.some(Boolean);
 }
 
 export function registerCreateCommand(): void {
@@ -132,19 +183,20 @@ export function registerCreateCommand(): void {
         }
         const pubkey = signerResult.pubkey;
 
-        // Refuse to overwrite: an existing manifest is updated with put or deploy instead.
-        const lookupRelays = resolveRelays({ relays: options.relays }, config, true);
-        const existing = await fetchTrustedSiteManifestEvent(lookupRelays, pubkey, siteId);
-        if (existing.event) {
+        const manifestRelays = options.relays !== undefined
+          ? parseRelayInput(options.relays)
+          : config?.relays ?? [];
+        const publishRelays = createPublishRelays(
+          manifestRelays,
+          await getUserOutboxes(pubkey) ?? [],
+        );
+        if (await hasExistingManifest(publishRelays, pubkey, siteId)) {
           const putHint = siteId ? ` -d ${siteId}` : "";
           throw new Error(
             `A manifest already exists for ${siteType}. Add files with 'nsyte put <local-file> <remote-path>${putHint}'.`,
           );
         }
 
-        const manifestRelays = options.relays !== undefined
-          ? parseRelayInput(options.relays)
-          : config?.relays ?? [];
         const manifestServers = options.servers !== undefined
           ? parseCommaSeparated(options.servers)
           : config?.servers ?? [];
@@ -194,11 +246,6 @@ export function registerCreateCommand(): void {
         }
 
         const manifest = await signerResult.signer.signEvent(template);
-        // Without explicit or configured relays, also reach nsyte's broadcast relays so
-        // gateways can find the new manifest.
-        const publishRelays = manifestRelays.length > 0
-          ? relaySet(existing.relays, manifestRelays)
-          : relaySet(existing.relays, NSYTE_BROADCAST_RELAYS);
         const publishResult = await publishEventsToRelaysDetailed(publishRelays, [manifest]);
         const eventResult = publishResult.eventResults[0];
         if (!eventResult || eventResult.successCount === 0) {

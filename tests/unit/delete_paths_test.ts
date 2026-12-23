@@ -10,7 +10,9 @@ import {
   planManifestPathRemoval,
   selectUnreferencedBlobHashes,
 } from "../../src/lib/manifest.ts";
-import { resolveBlobDeleteServers } from "../../src/commands/delete.ts";
+import { stub } from "@std/testing/mock";
+import { PrivateKeySigner } from "applesauce-signers/signers";
+import { deleteBlobsFromServers, resolveBlobDeleteServers } from "../../src/commands/delete.ts";
 
 const manifest = {
   kind: 35128,
@@ -165,4 +167,19 @@ describe("resolveBlobDeleteServers", () => {
       "https://manifest.example/",
     ]);
   });
+});
+
+Deno.test("blob DELETE resolves hashes at the server root", async () => {
+  const hash = "a".repeat(64);
+  using request = stub(globalThis, "fetch", () => Promise.resolve(new Response(null)));
+  await deleteBlobsFromServers(
+    [hash],
+    ["https://one.example/", "https://two.example", "https://three.example/base/"],
+    new PrivateKeySigner(),
+  );
+  assertEquals(request.calls.map(({ args }) => [String(args[0]), args[1]?.method]), [
+    [`https://one.example/${hash}`, "DELETE"],
+    [`https://two.example/${hash}`, "DELETE"],
+    [`https://three.example/${hash}`, "DELETE"],
+  ]);
 });

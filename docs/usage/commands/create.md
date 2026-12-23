@@ -7,7 +7,10 @@ description: Create an empty site manifest so files can be added with put
 
 Publish an empty site manifest for the root site or a named site, so single files can then be added
 with [`put`](put.md). `create` refuses to run when a manifest already exists for that site, and
-`put` refuses to run when none exists, so a site is never created or overwritten by accident.
+`put` refuses to run when none exists, so use `put` to update an existing site.
+
+Even with `--dry-run`, `create` checks every destination relay for an existing manifest. If any
+lookup fails or times out, creation stops. Check the reported relay and retry.
 
 `create` does not need `.nsite/config.json`: pass the signing key with `--sec` or `--prompt-sec`, or
 pick a stored bunker with `--bunker`. When a config exists, its `relays`, `servers`, `bunkerPubkey`,

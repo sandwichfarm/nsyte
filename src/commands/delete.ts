@@ -1,6 +1,7 @@
 import { colors } from "@cliffy/ansi/colors";
 import { Confirm } from "@cliffy/prompt";
 import { encodeBase64 } from "@std/encoding/base64";
+import { blossomUrl } from "../lib/blossom.ts";
 import { createSigner } from "../lib/auth/signer-factory.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { type ProjectConfig, readProjectFile } from "../lib/config.ts";
@@ -146,7 +147,7 @@ async function buildDeleteAuthMap(
  * Delete blobs from each Blossom server with batch-signed BUD-04 auth, printing progress and a
  * summary. Best effort: failures are reported, not thrown.
  */
-async function deleteBlobsFromServers(
+export async function deleteBlobsFromServers(
   hashes: string[],
   servers: string[],
   signer: ISigner,
@@ -165,7 +166,7 @@ async function deleteBlobsFromServers(
       try {
         const authHeader = deleteAuthMap.get(hash)!;
 
-        const response = await fetch(`${server}/${hash}`, {
+        const response = await fetch(blossomUrl(server, hash), {
           method: "DELETE",
           headers: {
             "Authorization": authHeader,

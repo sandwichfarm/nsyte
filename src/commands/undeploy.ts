@@ -2,6 +2,7 @@ import { colors } from "@cliffy/ansi/colors";
 import { Input } from "@cliffy/prompt";
 import { encodeBase64 } from "@std/encoding/base64";
 import type { ISigner } from "applesauce-signers";
+import { blossomUrl } from "../lib/blossom.ts";
 import { createSigner } from "../lib/auth/signer-factory.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { readProjectFile } from "../lib/config.ts";
@@ -296,13 +297,11 @@ export function registerUndeployCommand() {
         for (const server of servers) {
           console.log(colors.cyan(`\nDeleting from ${server}...`));
 
-          const normalizedServer = server.endsWith("/") ? server : server + "/";
-
           for (const hash of blobHashes) {
             try {
               const authHeader = deleteAuthMap.get(hash)!;
 
-              const response = await fetch(`${normalizedServer}${hash}`, {
+              const response = await fetch(blossomUrl(server, hash), {
                 method: "DELETE",
                 headers: {
                   "Authorization": authHeader,

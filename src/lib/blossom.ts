@@ -4,6 +4,11 @@ import { createLogger } from "./logger.ts";
 
 const log = createLogger("blossom");
 
+/** BUD-01 endpoints live at the server root. Keep manifest hashes in one path segment. */
+export function blossomUrl(server: string, endpoint = ""): string {
+  return new URL("/" + encodeURIComponent(endpoint), server).href;
+}
+
 /**
  * Create a Blossom delete authorization for a single blob
  */
@@ -43,8 +48,9 @@ export async function deleteBlob(
     log.debug(`Starting delete operation for blob ${blobSha256} on server ${server}`);
     const authHeader = await createDeleteAuth(blobSha256, signer);
 
-    log.debug(`Sending DELETE request to ${server}/${blobSha256}`);
-    const response = await fetch(`${server}/${blobSha256}`, {
+    const url = blossomUrl(server, blobSha256);
+    log.debug(`Sending DELETE request to ${url}`);
+    const response = await fetch(url, {
       method: "DELETE",
       headers: {
         "Authorization": authHeader,
