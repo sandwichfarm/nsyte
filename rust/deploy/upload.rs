@@ -76,10 +76,7 @@ pub(super) async fn send(
         !prepared.files.is_empty(),
         "No files could be loaded for upload."
     );
-    ensure!(
-        !deploy.relays.is_empty(),
-        "No relays provided for publishing events. Events must be published to relays to make the files accessible."
-    );
+    crate::relay::require_publish_relays(&deploy.relays)?;
     let servers = &deploy.config.servers;
     let count = prepared.files.len();
     let concurrency = deploy.args.number("concurrency", 4).max(1);

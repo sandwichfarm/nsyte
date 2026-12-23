@@ -204,3 +204,14 @@ fn malformed_json_reports_the_reference_parser_position() {
         );
     }
 }
+
+#[test]
+fn config_editor_rejects_redirected_stdio_before_modifying_the_project() {
+    let project = Project::site();
+    let path = project.root().join(".nsite/config.json");
+    let before = fs::read(&path).unwrap();
+    let error = "Error in config editor: Config editor requires an interactive terminal";
+    let stderr = format!("[ERROR] error-utils: {error}\nError: {error}\n");
+    assert_eq!(project.run(&["config"], 1, &stderr), "");
+    assert_eq!(fs::read(path).unwrap(), before);
+}

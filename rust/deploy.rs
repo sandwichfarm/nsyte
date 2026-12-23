@@ -410,7 +410,7 @@ impl Deployment<'_> {
         self.status.update("Creating site manifest event...");
         let mut config = self.config.clone();
         if config.source.as_deref().is_none_or(str::is_empty) {
-            config.source = detect_source().await;
+            config.source = detect_source(tokio::process::Command::new("git")).await;
         }
         self.status.clear();
         display::manifest(&config, files.len());
@@ -484,8 +484,8 @@ impl PhaseResult {
     }
 }
 
-async fn detect_source() -> Option<String> {
-    let result = tokio::process::Command::new("git")
+async fn detect_source(mut git: tokio::process::Command) -> Option<String> {
+    let result = git
         .args(["remote", "get-url", "origin"])
         .output()
         .await

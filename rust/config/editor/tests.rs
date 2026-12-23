@@ -353,3 +353,27 @@ fn editor_forwards_interrupts_without_turning_them_into_errors() {
     let error = editor_error(Exit(130).into());
     assert_eq!(error.downcast_ref::<Exit>().unwrap().0, 130);
 }
+
+#[test]
+fn selected_field_help_tracks_navigation_and_pending_fallback_edits() {
+    let mut e = Editor::new(
+        Path::new("config.json"),
+        json!({"relays":[],"servers":[],"description":"Journal","fallback":"index.html"}),
+        true,
+    );
+    for help in [
+        "List of Blossom servers for file storage",
+        "Site description",
+        "Fallback path for 404 errors",
+    ] {
+        assert_eq!(e.handle(Down), Action::Continue);
+        assert!(e.frame().contains(help));
+    }
+    e.handle(Enter);
+    e.type_in(".tmp");
+    assert!(e.frame().contains("index.html.tmp_"));
+    e.handle(Esc);
+    assert_eq!(e.config["fallback"], "index.html");
+    assert!(!e.changed);
+    assert!(e.frame().contains("Fallback path for 404 errors"));
+}

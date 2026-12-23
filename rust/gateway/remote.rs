@@ -825,6 +825,65 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refresh_retries_empty_mirrors_and_only_notifies_affected_pages() {
+        use crate::gateway::tests::{author, entry, event, options};
+        use crate::relay::mock::MockRelay;
+        use rustic_applesauce::signers::PrivateKeySigner;
+
+        let primary = MockRelay::start(vec![]).await;
+        let fallback = MockRelay::start(vec![]).await;
+        let metadata = MockRelay::start(vec![]).await;
+        let mut options = options(primary.relays(), vec![], None);
+        options.fallback_relays = fallback.relays();
+        options.profile_relays = metadata.relays();
+        let gateway = Arc::new(Gateway {
+            options,
+            cache: Cache::new(None),
+            sites: Mutex::default(),
+        });
+        let signer = PrivateKeySigner::new();
+        let first = event(&signer, "", 10, &[entry("index.html", b"first")], &[]).await;
+        let second = event(&signer, "", 11, &[entry("index.html", b"second")], &[]).await;
+        let site = author(&first);
+        let slot = gateway.state(&site).await;
+        gateway.refresh(site.clone(), slot.clone()).await;
+        assert!(slot.lock().await.current.is_none());
+        for relay in [&primary, &fallback, &metadata] {
+            assert!(!relay.frames().is_empty());
+        }
+
+        primary.replace(vec![first.clone()]);
+        gateway.refresh(site.clone(), slot.clone()).await;
+        {
+            let mut state = slot.lock().await;
+            assert_eq!(state.current.as_ref().unwrap().event.id, first.id);
+            state.updates.insert("/".into(), 5);
+            state.updates.insert("/other.html".into(), 7);
+        }
+        let unknown = Uri::from_static("/_nsyte/check-updates?path=%2Funvisited.html");
+        let reply = gateway.check(&site, &unknown).await;
+        let body = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({"hasUpdate":false,"timestamp":0})
+        );
+        assert!(!slot.lock().await.fetching);
+
+        // A replay of the current event must leave both clocks untouched.
+        gateway.refresh(site.clone(), slot.clone()).await;
+        assert_eq!(slot.lock().await.updates["/"], 5);
+        primary.replace(vec![second.clone()]);
+        gateway.refresh(site, slot.clone()).await;
+        {
+            let state = slot.lock().await;
+            assert_eq!(state.current.as_ref().unwrap().event.id, second.id);
+            assert!(state.updates["/"] > 5);
+            assert_eq!(state.updates["/other.html"], 7);
+        }
+        relay::close().await;
+    }
+
+    #[tokio::test]
     async fn no_manifest_does_not_replace_a_valid_last_known_manifest() {
         let options = Options {
             redirect: String::new(),

@@ -24,8 +24,14 @@ async fn setup_applies_to_missing_projects_and_existing_projects_without_a_key()
         .with("name", "override");
     let key = local_key();
     let public = auth::from_secret(&key).await.unwrap();
-    for (existing, cli_key) in [(false, false), (true, false), (true, true)] {
-        let config = configured();
+    for (existing, cli_key, gateways) in [
+        (false, false, vec![]),
+        (true, false, vec![]),
+        (true, false, vec!["sites.example.org".to_owned()]),
+        (true, true, vec![]),
+    ] {
+        let mut config = configured();
+        config.gateway_hostnames = gateways.clone();
         let args = if cli_key {
             args.with("sec", &key)
                 .with("no-config", "true")
@@ -45,6 +51,11 @@ async fn setup_applies_to_missing_projects_and_existing_projects_without_a_key()
         .await
         .unwrap();
         assert_eq!(project.config.id.as_deref(), Some("override"));
+        if gateways.is_empty() {
+            assert_eq!(project.config.gateway_hostnames, ["nsite.lol"]);
+        } else {
+            assert_eq!(project.config.gateway_hostnames, gateways);
+        }
         assert_eq!(
             project.signer(&args).await.unwrap().pubkey(),
             public.pubkey()
@@ -73,15 +84,13 @@ async fn setup_applies_to_missing_projects_and_existing_projects_without_a_key()
     );
 }
 
-async fn failed_store(_: &str, _: &str) -> Result<()> {
-    anyhow::bail!("store unavailable")
-}
-
 /// A short-lived substitute for the credential store with no system keychain access.
 #[derive(Default)]
 struct Credentials {
     stored: Option<String>,
     pairing: Option<Signer>,
+    decline_identity: bool,
+    storage_unavailable: bool,
     confirms: usize,
     saves: usize,
 }
@@ -94,9 +103,10 @@ impl Credentials {
                 args,
                 async |_| Ok(self.stored.clone()),
                 async { pairing.cloned().context("no pairing available") },
-                |_, _| {
+                |_, default| {
+                    assert!(!default, "switching accounts must require confirmation");
                     self.confirms += 1;
-                    Ok(true)
+                    Ok(!self.decline_identity)
                 },
                 async |account, token| {
                     let signer = pairing.unwrap();
@@ -105,6 +115,7 @@ impl Credentials {
                         auth::decode_nbunksec(token)?.pubkey,
                         signer.remote().unwrap()
                     );
+                    ensure!(!self.storage_unavailable, "store unavailable");
                     self.saves += 1;
                     Ok(())
                 },
@@ -217,34 +228,31 @@ async fn one_time_bunker_pairing_confirms_identity_and_only_saves_the_public_key
         fs::write(&path, serde_json::to_string(&saved).unwrap()).unwrap();
         let mut live = saved.clone();
         live.id = Some("cli-override".into());
-        let refused = save_pairing(
-            &args,
-            &mut live,
-            &signer,
-            |_, default| Ok(default),
-            failed_store,
-        )
-        .await;
-        assert!(
-            refused
-                .unwrap_err()
-                .to_string()
-                .contains("Failed to reconnect")
-        );
-        assert_eq!(config::read(&path).unwrap().unwrap(), saved);
-
-        let failed = save_pairing(&args, &mut live, &signer, |_, _| Ok(true), failed_store).await;
-        assert_eq!(failed.unwrap_err().to_string(), "store unavailable");
-        assert_eq!(config::read(&path).unwrap().unwrap(), saved);
-
         let mut credentials = Credentials {
             pairing: Some(signer.clone()),
+            decline_identity: true,
             ..Default::default()
         };
         let mut project = Project {
             config: live,
             credentials: None,
         };
+        let refused = credentials.sign_in(&mut project, &args).await.unwrap_err();
+        assert!(refused.to_string().contains("Failed to reconnect"));
+        assert_eq!(credentials.saves, 0);
+        assert_eq!(project.config.bunker_pubkey, saved.bunker_pubkey);
+        assert_eq!(config::read(&path).unwrap().unwrap(), saved);
+
+        credentials.decline_identity = false;
+        credentials.storage_unavailable = true;
+        let failed = credentials.sign_in(&mut project, &args).await.unwrap_err();
+        assert_eq!(failed.to_string(), "store unavailable");
+        assert_eq!(credentials.saves, 0);
+        assert_eq!(project.config.bunker_pubkey, saved.bunker_pubkey);
+        assert_eq!(config::read(&path).unwrap().unwrap(), saved);
+
+        credentials.storage_unavailable = false;
+        let prior_prompts = credentials.confirms;
         for _ in 0..2 {
             let connected = credentials.sign_in(&mut project, &args).await.unwrap();
             assert_eq!(connected.pubkey(), signer.pubkey());
@@ -252,7 +260,8 @@ async fn one_time_bunker_pairing_confirms_identity_and_only_saves_the_public_key
         let live = project.config;
         assert_eq!(credentials.saves, 2);
         assert_eq!(
-            credentials.confirms, 1,
+            credentials.confirms,
+            prior_prompts + 1,
             "reconnection with the same key should not re-prompt"
         );
         saved.bunker_pubkey = Some(signer.pubkey().into());

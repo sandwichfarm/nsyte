@@ -242,6 +242,15 @@ fn no_auth() -> RelayAuthOptions {
     }
 }
 
+/// Check publication targets before either upload command sends blobs.
+pub(crate) fn require_publish_relays(relays: &[String]) -> Result<()> {
+    ensure!(
+        !relays.is_empty(),
+        "No relays provided for publishing events. Events must be published to relays to make the files accessible."
+    );
+    Ok(())
+}
+
 /// Publish one event and retain both positive and negative acknowledgements.
 pub async fn publish(relays: &[String], event: &Event) -> Result<Vec<Receipt>> {
     let log = Logger::new("nostr");

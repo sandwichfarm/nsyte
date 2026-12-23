@@ -181,7 +181,13 @@ fn config_editor_adds_normalizes_and_removes_relay_entries() {
     tty.expect("Delete \"wss://old.example.org\"");
     tty.send("maybe\r");
     tty.expect("Invalid answer.");
-    tty.send_unbuffered("y\r");
+    tty.send_unbuffered("n\r");
+    tty.expect("▶   relays[0]");
+    tty.expect("wss://old.example.org");
+    tty.expect("wss://new.example.org/");
+    tty.send(BACKSPACE);
+    tty.expect("Delete \"wss://old.example.org\"");
+    tty.send("y\r");
     tty.expect("Item deleted");
     tty.send(ESC);
     tty.expect("All sections collapsed");
@@ -301,4 +307,27 @@ fn config_editor_matches_the_reference_view_of_expanded_relays() {
     tty.expect_frame(include_str!("frames/config.txt"));
     tty.send("q");
     tty.exit(0);
+}
+
+#[test]
+fn config_editor_sets_a_fallback_without_changing_the_root_site() {
+    let dir = project(json!({"relays":[], "servers":[], "id":null, "fallback":""}));
+    let mut tty = Terminal::start(dir.path(), &["config"]);
+    tty.expect("Configuration loaded");
+    tty.send(DOWN);
+    tty.send(DOWN);
+    tty.expect("▶ id");
+    tty.send(DOWN);
+    tty.expect("Fallback path for 404 errors");
+    tty.send(ENTER);
+    tty.expect("Editing fallback");
+    tty.send("404.html\r");
+    tty.expect("Value updated");
+    tty.send("s");
+    tty.expect("Configuration saved successfully");
+    tty.send("q");
+    tty.exit(0);
+    let config = read_json(&dir.path().join(CONFIG));
+    assert_eq!(config["fallback"], "404.html");
+    assert_eq!(config.get("id"), Some(&Value::Null));
 }

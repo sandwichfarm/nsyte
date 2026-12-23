@@ -209,13 +209,17 @@ async fn diagnostic_exit_behavior_matches_cliffy_and_disconnects_on_storage_fail
         .await
         .unwrap_err();
     assert_eq!(cancel.downcast_ref::<crate::Exit>().unwrap().0, 130);
-    let args = Args::parse_from(["bunker", "connect", "bunker://key?relay=mock"])?;
-    execute(&args, &path, &out, no_storage, session).await?;
+    auth::with_test_bunker(async |url| {
+        let args = Args::parse_from(["bunker", "connect", &url])?;
+        execute(&args, &path, &out, no_storage, pair).await
+    })
+    .await?;
     let text = out.take();
     assert!(text.contains("Failed to connect to bunker: storage unavailable"));
     assert!(text.contains("Disconnected from bunker."));
     assert!(!text.contains("Successfully connected"));
-    assert!(!text.contains(&saved()));
+    assert!(!text.contains("nbunksec1"));
+    assert!(!text.contains("Remember to properly quote URLs"));
     Ok(())
 }
 
@@ -231,12 +235,16 @@ async fn pairing_distinguishes_qr_user_identity_from_url_service_identity() -> R
             };
             // Simulate the QR scan with a loopback NIP-46 signer whose author
             // and service use different keys.
-            let result = pair_with(source, async |app, relays| {
+            let initiate = async |app: &str, relays: &[String]| {
                 assert_eq!(app, "nsyte");
                 assert_eq!(relays, expected.relays);
                 auth::from_secret(&url).await
-            })
-            .await?;
+            };
+            // Pasting an existing token must never trigger the signer's import path.
+            let token = Source::Url(Zeroizing::new(saved()));
+            let error = pair_with(token, initiate).await.err().unwrap();
+            assert!(error.to_string().contains("Invalid bunker URL format"));
+            let result = pair_with(source, initiate).await?;
             assert_ne!(result.signer.pubkey(), expected.remote);
             assert_eq!(
                 result.account,

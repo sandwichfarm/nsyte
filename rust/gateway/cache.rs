@@ -334,6 +334,53 @@ mod tests {
         assert_eq!(Encoding::Raw.decode(&data, 5).unwrap(), data);
     }
 
+    #[test]
+    fn failed_decode_preserves_new_entries_after_cache_eviction() {
+        use std::{sync::mpsc, time::Duration};
+
+        // Hold the sole blocking worker so another request can evict the
+        // raw entry while decompression is queued, without a timing race.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let site = Site::target(None, &crate::Config::default()).unwrap();
+            let cache = Cache::new(None);
+            let raw = Bytes::from_static(b"bad gzip");
+            let file = crate::gateway::tests::entry("index.html.gz", &raw);
+            cache
+                .memory
+                .lock()
+                .await
+                .insert(file.sha256.clone(), Encoding::Raw, raw, MEMORY_LIMIT);
+            let (release, wait) = mpsc::channel();
+            let worker = task::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(5)));
+            let decode = cache.blob(&site, &file, Encoding::Gzip, &[], &[]);
+            tokio::pin!(decode);
+            assert!(futures_util::poll!(&mut decode).is_pending());
+
+            let replacement = Bytes::from_static(b"new entry");
+            let replacement_hash = files::hash(&replacement);
+            cache.memory.lock().await.insert(
+                replacement_hash.clone(),
+                Encoding::Raw,
+                replacement.clone(),
+                replacement.len(),
+            );
+            release.send(()).unwrap();
+            worker.await.unwrap().unwrap();
+            assert!(decode.await.is_none());
+            let memory = cache.memory.lock().await;
+            assert_eq!(memory.size, replacement.len());
+            assert_eq!(memory.entries.len(), 1);
+            assert_eq!(
+                memory.entries[&(replacement_hash, Encoding::Raw)],
+                replacement
+            );
+        });
+    }
+
     #[tokio::test]
     async fn cache_handles_non_files_and_write_failures() {
         let dir = tempfile::tempdir().unwrap();

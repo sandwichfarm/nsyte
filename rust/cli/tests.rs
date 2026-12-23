@@ -142,7 +142,9 @@ fn numeric_options_are_typed_and_have_consistent_defaults() {
 }
 
 #[test]
-fn config_cleanup_failure_is_nonfatal() {
+fn config_cleanup_is_nonfatal_whether_changed_unchanged_or_denied() {
+    report_cleanup(Ok(false));
+    report_cleanup(Ok(true));
     report_cleanup(Err(std::io::Error::from(
         std::io::ErrorKind::PermissionDenied,
     )

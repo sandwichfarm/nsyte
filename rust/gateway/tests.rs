@@ -85,7 +85,7 @@ fn root() -> Site {
     Site::target(Some(NPUB), &Config::default()).unwrap()
 }
 
-fn entry(path: &str, data: &[u8]) -> FileEntry {
+pub(super) fn entry(path: &str, data: &[u8]) -> FileEntry {
     FileEntry {
         path: path.into(),
         sha256: files::hash(data),
@@ -113,7 +113,7 @@ async fn signed(
         .unwrap()
 }
 
-async fn event(
+pub(super) async fn event(
     signer: &PrivateKeySigner,
     name: &str,
     time: u64,
@@ -129,7 +129,7 @@ async fn event(
     signed(signer, template.kind.into(), time, template.tags).await
 }
 
-fn author(event: &Event) -> Site {
+pub(super) fn author(event: &Event) -> Site {
     Site::new(event.pubkey.clone(), event.tag("d").unwrap_or_default()).unwrap()
 }
 
@@ -149,7 +149,11 @@ fn check_security(response: &Reply) {
     );
 }
 
-fn options(relays: Vec<String>, servers: Vec<String>, cache: Option<PathBuf>) -> Options {
+pub(super) fn options(
+    relays: Vec<String>,
+    servers: Vec<String>,
+    cache: Option<PathBuf>,
+) -> Options {
     Options {
         redirect: format!("http://{NPUB}.localhost:6798"),
         relays,
@@ -363,6 +367,8 @@ fn byte_ranges_accept_suffixes_and_clamp_the_last_byte() {
         ("bytes=8-5", Some((8, 5))),
         ("bytes=10-", Some((10, 9))),
         ("bytes=-", None),
+        ("bytes=4", None),
+        ("bytes=x-5", None),
         ("bytes=3-4,5-6", None),
         ("invalid", None),
     ] {
@@ -392,6 +398,49 @@ fn ports_reject_bad_numeric_values_before_starting_a_server() {
             assert_eq!(error.to_string(), "Invalid port number");
         }
     }
+}
+
+#[tokio::test]
+async fn explicitly_disabled_defaults_require_configured_endpoints() {
+    // Limit the environment overrides to this process. Other tests may be
+    // building resolver settings at the same time.
+    const CHILD: &str = "NSYTE_TEST_GATEWAY_NO_DEFAULTS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "gateway::tests::explicitly_disabled_defaults_require_configured_endpoints",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("NSYTE_BROADCAST_RELAYS", "")
+            .env("NSYTE_DEFAULT_SERVERS", "")
+            .output()
+            .await
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let args = Args::parse_from(["run", "--no-cache", "--no-open"]).unwrap();
+    let mut config = Config::default();
+    let missing_relays = Options::new(&args, &config, 6798).await.err().unwrap();
+    assert!(
+        missing_relays
+            .to_string()
+            .starts_with("No file relays available")
+    );
+    config.relays.push("ws://localhost:9000".into());
+    let missing_servers = Options::new(&args, &config, 6798).await.err().unwrap();
+    assert!(
+        missing_servers
+            .to_string()
+            .starts_with("No blossom servers available")
+    );
+    config.servers.push("http://localhost:7000".into());
+    let options = Options::new(&args, &config, 6798).await.unwrap();
+    assert_eq!(options.relays, config.relays);
+    assert_eq!(options.servers, config.servers);
 }
 
 #[tokio::test]
@@ -544,6 +593,8 @@ async fn preview_directory_index_streaming_ranges_and_cache_validators() {
     for (from, to) in [
         ("/docs?x=3", "/docs/?x=3"),
         ("/docs////", "/docs/"),
+        ("/docs//index.html?x=3", "/docs/index.html?x=3"),
+        ("///", "/"),
         ("/large.bin/", "/large.bin"),
     ] {
         let reply = server.get(from).send().await.unwrap();

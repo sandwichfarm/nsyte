@@ -344,6 +344,7 @@ async fn public_api_in_a_private_home() -> Result<()> {
     command
         .current_dir(dir.path())
         .args(["--exact", "bunker::tests::public_api_in_a_private_home"])
+        .env("USER", "nsyte-test-user")
         .env("NSYTE_TEST_MODE", "true")
         .env("NSYTE_DISCOVERY_RELAYS", "")
         .env_remove("NSYTE_FORCE_ENCRYPTED_STORAGE")
@@ -466,6 +467,13 @@ async fn migration_reads_only_the_account_from_legacy_project_files() -> Result<
     cmd.migrate(&[]).await?;
     assert!(out.take().contains("✓ Indexed 11111111..."));
     assert_eq!(fs::read_to_string(&project)?, legacy);
+    write_project(&project, Some(OTHER))?;
+    cmd.migrate(&[]).await?;
+    let text = out.take();
+    assert!(text.contains("Testing 1 pubkey(s) from configs..."));
+    assert!(text.contains("No nsyte bunkers found in keychain."));
+    assert!(!text.contains("✓ Indexed"));
+    assert_eq!(cmd.store.accounts().await?, [USER]);
     for invalid in [
         "{",
         "{}",

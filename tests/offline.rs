@@ -93,3 +93,12 @@ mod config;
 mod deploy;
 #[path = "offline/scan.rs"]
 mod scan;
+
+#[test]
+fn browse_rejects_redirected_stdio_before_opening_a_session() {
+    let project = Project::new();
+    let error = "Error in browse mode: An interactive terminal is required.";
+    let stderr = format!("[ERROR] error-utils: {error}\nError: {error}\n");
+    assert_eq!(project.run(&["browse"], 1, &stderr), "");
+    assert!(!project.root().join(".nsite/config.json").exists());
+}

@@ -141,6 +141,24 @@ fn traversal_skips_directories_preserves_focus_across_resize_and_clamps_at_edges
 }
 
 #[test]
+fn deselecting_in_the_full_list_keeps_focus_and_other_selections() {
+    let mut state = fixture();
+    state.key(Char(' '), WIDE);
+    state.key(End, WIDE);
+    state.key(Char(' '), WIDE);
+    let rows = state.rows.len();
+    let focus = state.focus;
+    state.key(Char(' '), WIDE);
+    assert!(!state.selected_only);
+    assert_eq!(state.rows.len(), rows);
+    assert_eq!(state.focus, focus);
+    assert_eq!(state.current().unwrap().path, "/index.html");
+    assert_eq!(state.targets().len(), 1);
+    assert_eq!(state.targets()[0].path, "/a/file.txt");
+    assert!(text(&state, WIDE).contains("View Selected [1]"));
+}
+
+#[test]
 fn multi_selection_and_live_filters_retain_real_paths_and_empty_results_are_safe() {
     let mut state = fixture();
     assert_eq!(state.targets().len(), 1);
@@ -256,6 +274,28 @@ fn list_details_and_legend_use_stable_symbols_highlighting_and_real_screen_colum
             }
         }
     }
+}
+
+#[test]
+fn partial_availability_uses_the_legend_indices_and_omits_unknown_creation_time() {
+    let mut state = fixture();
+    state.servers.insert(0, "https://absent.example".into());
+    state.files[0].relays = vec!["wss://two.example/".into()];
+    Arc::make_mut(&mut state.files[0].event).created_at = 0;
+    let list = text(&state, WIDE);
+    let row = list.lines().find(|line| line.contains("file.txt")).unwrap();
+    assert!(row.starts_with("▼   ●"), "{row}");
+    assert!(!row.contains(['▲', '■']));
+
+    state.key(Enter, WIDE);
+    let detail = text(&state, WIDE);
+    assert!(detail.contains("Path: /a/file.txt"));
+    assert!(detail.contains("▼ wss://two.example/"));
+    assert!(detail.contains("● https://s.example"));
+    assert!(!detail.contains("wss://one.example/"));
+    assert!(!detail.contains("https://absent.example"));
+    assert!(!detail.contains("Created:"));
+    assert!(detail.contains("Event JSON:"));
 }
 
 #[test]
@@ -387,6 +427,43 @@ fn prompt_identity(key: &str) -> Identity {
         key: key.to_owned(),
         credential: Credential::Prompt,
     }
+}
+
+#[tokio::test]
+async fn piped_browser_rejects_noninteractive_input_before_opening_the_screen() -> Result<()> {
+    use std::{env, process::Command};
+
+    // A child gives the browser real pipes even when cargo test is run in a terminal.
+    const CHILD: &str = "NSYTE_TEST_PIPED_BROWSER";
+    if env::var_os(CHILD).is_some() {
+        assert!(!io::stdin().is_terminal() && !io::stdout().is_terminal());
+        let error = run(&Args::parse_from(["browse"])?).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Error in browse mode: An interactive terminal is required."
+        );
+        return Ok(());
+    }
+    let home = tempfile::tempdir()?;
+    let result = Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            "browse::tests::piped_browser_rejects_noninteractive_input_before_opening_the_screen",
+            "--nocapture",
+        ])
+        .current_dir(home.path())
+        .env("HOME", home.path())
+        .env("NSYTE_TEST_MODE", "true")
+        .env("NSYTE_DISCOVERY_RELAYS", "")
+        .env(CHILD, "1")
+        .stdin(std::process::Stdio::piped())
+        .output()?;
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stdout}\n{stderr}");
+    assert!(stdout.contains("1 passed"));
+    assert!(!stdout.contains("\x1b[?1049h"));
+    Ok(())
 }
 
 #[tokio::test]

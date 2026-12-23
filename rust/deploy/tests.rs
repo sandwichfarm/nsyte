@@ -91,6 +91,48 @@ fn repository_sources_do_not_disclose_git_credentials() {
     }
 }
 
+#[tokio::test]
+async fn source_detection_is_optional_when_git_is_unavailable() {
+    let dir = tempdir().unwrap();
+    let missing_git = tokio::process::Command::new(dir.path().join("no-such-git"));
+    assert_eq!(detect_source(missing_git).await, None);
+    // Some emulators start a child that reports a missing executable via
+    // its exit code. Also exercise a command that fails before spawning.
+    let invalid_git = tokio::process::Command::new("git\0");
+    assert_eq!(detect_source(invalid_git).await, None);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn source_detection_accepts_only_successful_git_origin_lookups() {
+    // Use a child process with a controlled response. Do not depend on the
+    // checkout's remotes or change PATH for other tests running in parallel.
+    for (response, expected) in [
+        (
+            "git@code.example:me/app.git\n",
+            Some("https://code.example/me/app"),
+        ),
+        (
+            "https://user:pass@code.example/me/app.git\n",
+            Some("https://code.example/me/app"),
+        ),
+        (r"https://code.example/invalid\0377", None),
+        ("", None),
+    ] {
+        let mut git = tokio::process::Command::new("sh");
+        git.args([
+            "-c",
+            r#"test "$*" = "remote get-url origin" && printf '%b' "$ORIGIN""#,
+            "git",
+        ])
+        .env("ORIGIN", response);
+        assert_eq!(detect_source(git).await.as_deref(), expected);
+    }
+    let mut failed = tokio::process::Command::new("sh");
+    failed.args(["-c", "echo https://ignored.example; exit 1", "git"]);
+    assert_eq!(detect_source(failed).await, None);
+}
+
 #[test]
 fn exit_status_accounts_for_uploads_signing_and_relay_rejections() {
     let outcome = |required, uploaded, published| {
@@ -301,11 +343,20 @@ async fn preview_uses_overrides_and_never_opens_signing_or_network_sessions() {
     assert_eq!(fs::read_to_string(site.join("index.html")).unwrap(), html);
     let root = Project::load(&input.with("name", "")).await.unwrap();
     assert_eq!(root.config.id, None);
-    let events = preview(&args(), &configured, &[fixture("/style.css", b"")]).unwrap();
-    assert_eq!(
-        events[0].tags.iter().filter(|tag| tag[0] == "path").count(),
-        1
-    );
+    for options in [args(), args().with("non-interactive", "true")] {
+        let events = preview(&options, &configured, &[fixture("/style.css", b"")]).unwrap();
+        let paths = events[0]
+            .tags
+            .iter()
+            .filter(|tag| tag[0] == "path")
+            .map(|tag| tag[1].as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            ["/style.css"],
+            "a missing fallback cannot create an alias"
+        );
+    }
 }
 
 #[tokio::test]

@@ -241,13 +241,8 @@ mod linux {
     }
 
     #[cfg(test)]
-    #[test]
-    fn secret_service_uses_stdin_and_only_reads_account_attributes() -> Result<()> {
+    fn install_secret_tool(path: &std::path::Path) -> Result<()> {
         use std::{fs, os::unix::fs::PermissionsExt};
-        let temp = tempfile::tempdir()?;
-        let tool = SecretTool(temp.path().join("mock-secret-tool"));
-        assert!(!tool.available());
-        assert!(tool.accounts().is_empty());
         const MOCK: &str = r#"#!/bin/sh
 set -eu
 file="$0.credential"
@@ -260,15 +255,30 @@ case "$1" in
     ;;
   store)
     [ "$#" = 7 ] && [ "$2" = "--label" ] && [ "$3" = "nsyte - one" ] && [ "$4 $5 $6 $7" = "service nsyte account one" ] || exit 1
-    cat > "$file"
+    command -p cat > "$file"
     ;;
-  lookup) [ "$2 $3 $4 $5" = "service nsyte account one" ]; cat "$file" ;;
-  clear) [ "$2 $3 $4 $5" = "service nsyte account one" ]; rm "$file" ;;
+  lookup) [ "$2 $3 $4 $5" = "service nsyte account one" ]; command -p cat "$file" ;;
+  clear) [ "$2 $3 $4 $5" = "service nsyte account one" ]; command -p rm "$file" ;;
   *) exit 2 ;;
 esac
 "#;
-        fs::write(&tool.0, MOCK)?;
-        fs::set_permissions(&tool.0, fs::Permissions::from_mode(0o700))?;
+        fs::write(path, MOCK)?;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn secret_service_uses_stdin_and_only_reads_account_attributes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let tool = SecretTool(temp.path().join("mock-secret-tool"));
+        assert!(!tool.available());
+        assert!(tool.accounts().is_empty());
+        // Some emulators return an unsuccessful exit status for a missing tool.
+        // An invalid executable path always fails before a child can spawn.
+        let malformed = SecretTool("secret-tool\0".into());
+        assert!(malformed.accounts().is_empty());
+        install_secret_tool(&tool.0)?;
         assert!(tool.available());
         assert!(tool.accounts().is_empty());
         assert!(tool.get("one")?.is_none());
@@ -278,6 +288,68 @@ esac
         assert!(tool.delete("one")?);
         assert!(!tool.delete("one")?);
         assert!(tool.put("wrong", "invalid").is_err());
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn secret_service_in_a_private_session() -> Result<()> {
+        use crate::bunker::Store;
+        use std::env;
+        const CHILD: &str = "NSYTE_SECRET_SERVICE_TEST_HOME";
+        if let Some(home) = env::var_os(CHILD) {
+            let home = PathBuf::from(home);
+            for name in ["HOME", "XDG_CONFIG_HOME", "PATH"] {
+                assert_eq!(env::var_os(name).as_deref(), Some(home.as_os_str()));
+            }
+            assert!(home.join("secret-tool").is_file());
+            assert_eq!(env::var("USER")?, "nsyte-test-user");
+            #[cfg(target_os = "linux")]
+            let store = Store::open(false).await?;
+            // Other Unix hosts can exercise the same subprocess protocol
+            // without asking their native credential provider for anything.
+            #[cfg(not(target_os = "linux"))]
+            let store = Store::isolated(&home, Some(Box::new(SecretTool("secret-tool".into()))))?;
+            let file = home.join("secret-tool.credential");
+            assert!(store.accounts().await?.is_empty());
+            store.put("one", "test-session").await?;
+            assert_eq!(std::fs::read_to_string(&file)?, "test-session");
+            assert_eq!(*store.get("one").await?.unwrap(), "test-session");
+            assert_eq!(store.accounts().await?, ["one", "two"]);
+            assert!(store.delete("one").await?);
+            assert!(!file.exists());
+            return Ok(());
+        }
+
+        // Configure a synthetic session in the child alone. The real
+        // secret-tool is never on its search path, even if installed.
+        let temp = tempfile::tempdir()?;
+        let home = temp.path();
+        install_secret_tool(&home.join("secret-tool"))?;
+        let output = Command::new(env::current_exe()?)
+            .current_dir(home)
+            .args([
+                "--exact",
+                "bunker::keychain::linux::secret_service_in_a_private_session",
+            ])
+            .env(CHILD, home)
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home)
+            .env("PATH", home)
+            .env(
+                "DBUS_SESSION_BUS_ADDRESS",
+                format!("unix:path={}/bus", home.display()),
+            )
+            .env("USER", "nsyte-test-user")
+            .env_remove("NSYTE_TEST_MODE")
+            .env_remove("NSYTE_DISABLE_KEYCHAIN")
+            .env_remove("NSYTE_FORCE_ENCRYPTED_STORAGE")
+            .output()
+            .expect("could not run the isolated Secret Service test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
         Ok(())
     }
 }

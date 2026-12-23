@@ -126,6 +126,21 @@ impl Server {
 }
 
 #[tokio::test]
+async fn serve_reports_an_occupied_loopback_port_without_switching_ports() {
+    let project = Project::new().await;
+    let held = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = held.local_addr().unwrap();
+    let output = project
+        .error(&["serve", "--port", &address.port().to_string()])
+        .await;
+    assert!(
+        output.contains(&format!("Could not bind to {address}")),
+        "{output}"
+    );
+    assert!(!output.contains("Listening on"));
+}
+
+#[tokio::test]
 async fn serve_handles_directory_errors_and_serves_content_from_the_requested_root() {
     let p = Project::new().await;
     contains(

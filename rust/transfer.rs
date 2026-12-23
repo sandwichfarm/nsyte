@@ -299,10 +299,7 @@ async fn put(args: &Args) -> Result<()> {
         !servers.is_empty(),
         "No upload servers found in the manifest or your Blossom server list."
     );
-    ensure!(
-        !trusted.relays.is_empty(),
-        "No relays provided for publishing events. Events must be published to relays to make the files accessible."
-    );
+    relay::require_publish_relays(&trusted.relays)?;
     let successful_servers = upload(&servers, &signer, &file, &bytes).await?;
     let updated = signer
         .sign(&updated_manifest(&event, &file, args.timestamp()))

@@ -72,7 +72,7 @@ jobs:
         run: deno task coverage:report
 
       - name: Require coverage of every native line and function
-        run: cargo llvm-cov report --fail-uncovered-lines 0 --fail-uncovered-functions 0
+        run: cargo llvm-cov report --show-missing-lines --fail-uncovered-lines 0 --fail-uncovered-functions 0
 
       - name: Upload native coverage
         uses: actions/upload-artifact@v7
