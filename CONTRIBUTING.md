@@ -5,7 +5,7 @@
 | What you are changing                                         | Start from and target                                     | Public documentation                 |
 | ------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------ |
 | Stable CLI, shared behavior, production installer or homepage | [`main`](https://github.com/sandwichfarm/nsyte/tree/main) | [Stable](https://nsyte.run/docs/)    |
-| Native CLI, Next downloads or preview docs                    | [`rust`](https://github.com/sandwichfarm/nsyte/tree/rust) | [Next](https://nsyte.run/rust/docs/) |
+| Native CLI, Next downloads or preview docs                    | [`rust`](https://github.com/sandwichfarm/nsyte/tree/rust) | [Next](https://nsyte.run/next/docs/) |
 
 Shared fixes land on `main` first. Port them to `rust` in a follow-up PR and link the original
 change. The TypeScript source in `src/` is the reference for that comparison. For a difference

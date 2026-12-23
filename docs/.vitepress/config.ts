@@ -4,8 +4,8 @@ import { defineConfig } from "vitepress";
 export default defineConfig({
   title: "nsyte Next",
   description: "Test the nsyte Next preview for publishing static sites to Nostr and Blossom.",
-  base: "/rust/docs/",
-  outDir: "../dist/rust/docs",
+  base: "/next/docs/",
+  outDir: "../dist/next/docs",
   cleanUrls: true,
   markdown: {
     config(md) {
@@ -42,7 +42,7 @@ export default defineConfig({
     ["link", {
       rel: "icon",
       type: "image/svg+xml",
-      href: "/rust/docs/assets/favicon.svg",
+      href: "/next/docs/assets/favicon.svg",
     }],
     ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],
     ["link", {
@@ -62,7 +62,7 @@ export default defineConfig({
   themeConfig: {
     siteTitle: "nsyte<sup> next</sup>",
     nav: [
-      { text: "Download Next", link: "https://nsyte.run/rust/" },
+      { text: "Download Next", link: "https://nsyte.run/next/" },
       { text: "Install", link: "/installation" },
       { text: "Commands", link: "/usage/commands" },
       { text: "Guides", link: "/guides/deployment" },

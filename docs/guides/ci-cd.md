@@ -30,7 +30,7 @@ the pinned executable directly.
 
 ### Pinned Linux binary
 
-Set `CLI_VERSION` to the version shown on [Next downloads](https://nsyte.run/rust/), including
+Set `CLI_VERSION` to the version shown on [Next downloads](https://nsyte.run/next/), including
 `-rust` and omitting the leading `v`. The example below runs on x86-64 Linux. Add your build steps
 where indicated, then save the workflow as `.github/workflows/deploy-nsite.yml`.
 

@@ -38,10 +38,10 @@
 **Stable** is the recommended CLI. The installer, package managers and
 [documentation](https://nsyte.run/docs/) follow `main`.
 
-**[Next](https://nsyte.run/rust/)** is our Rust rewrite in progress on the
+**[Next](https://nsyte.run/next/)** is our Rust rewrite in progress on the
 [`rust` branch](https://github.com/sandwichfarm/nsyte/tree/rust). Try a `-rust` prerelease in a test
 project and [report differences](https://github.com/sandwichfarm/nsyte/issues/new) with your OS and
-`nsyte --version`. Read the [Next docs](https://nsyte.run/rust/docs/) before testing. Both channels
+`nsyte --version`. Read the [Next docs](https://nsyte.run/next/docs/) before testing. Both channels
 use the same nsite protocols.
 
 ## Key Features
@@ -96,8 +96,8 @@ executable, package managers and JSR. The installer above selects Stable and kee
 
 ### Try Next alongside Stable
 
-Choose your platform on the [Next download page](https://nsyte.run/rust/). Check the digest in
-`SHA256SUMS`, then follow the [Next installation guide](https://nsyte.run/rust/docs/installation/)
+Choose your platform on the [Next download page](https://nsyte.run/next/). Check the digest in
+`SHA256SUMS`, then follow the [Next installation guide](https://nsyte.run/next/docs/installation/)
 to run the file as `nsyte-next` or `nsyte-next.exe`. Its version ends in `-rust`. Both channels use
 `.nsite/config.json` and can access the same credential store. Start with a test project and test
 credentials. Keep Stable for production.

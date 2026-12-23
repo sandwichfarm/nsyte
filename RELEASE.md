@@ -8,8 +8,8 @@ release channels. Both channels support the same nsite protocols.
 | Source        | `main`, TypeScript/Deno                                   | `rust`, native Rust                                                  |
 | Version       | `vX.Y.Z`                                                  | `vX.Y.Z-rust`                                                        |
 | GitHub        | Regular release, eligible for Latest                      | Prerelease, explicitly excluded from Latest                          |
-| Downloads     | [Installer](https://nsyte.run/), packages, JSR            | [Direct downloads](https://nsyte.run/rust/) and checksums            |
-| Documentation | [/docs/](https://nsyte.run/docs/)                         | [/rust/docs/](https://nsyte.run/rust/docs/), excluded from indexing  |
+| Downloads     | [Installer](https://nsyte.run/), packages, JSR            | [Direct downloads](https://nsyte.run/next/) and checksums            |
+| Documentation | [/docs/](https://nsyte.run/docs/)                         | [/next/docs/](https://nsyte.run/next/docs/), excluded from indexing  |
 | Automation    | `changesets.yml` → `release.yml` → `publish-packages.yml` | `rust.yml`, `rust-build.yml`, `rust-coverage.yml` and `rust-nix.yml` |
 
 ## Stable owns the version
@@ -42,7 +42,7 @@ binaries.
    update is part of this job. An existing tag is never moved.
 5. Before each upload, including a deployment retry, the read-only verification step checks the
    current branch tip, Stable tag and public prerelease with all nine assets again. The job uploads
-   the tested site artifact under `nsyte/rust/` on Bunny and purges only
+   the tested site artifact under `nsyte/next/` on Bunny and purges only
    [the preview prefix](https://bunny.net/docs/cdn/purge-cache). It uses the repository's
    `BUNNY_STORAGE_PASSWORD` and `BUNNY_ACCESS_KEY`. The Stable site and nsite mirrors link to the
    canonical preview URL. Their deployments remain under `main`.

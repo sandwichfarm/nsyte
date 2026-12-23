@@ -9,12 +9,12 @@ if [[ "${DRY_RUN:-}" != 1 ]]; then
   }
   : "${BUNNY_ACCESS_KEY:?BUNNY_ACCESS_KEY is required}"
 fi
-test -s dist/rust/index.html
-test -s dist/rust/docs/index.html
-BUNNY_STORAGE_ENDPOINT=https://storage.bunnycdn.com BUNNY_STORAGE_ZONE=nsyte/rust \
-  ./scripts/deploy-bunny-storage.sh dist/rust
+test -s dist/next/index.html
+test -s dist/next/docs/index.html
+BUNNY_STORAGE_ENDPOINT=https://storage.bunnycdn.com BUNNY_STORAGE_ZONE=nsyte/next \
+  ./scripts/deploy-bunny-storage.sh dist/next
 if [[ "${DRY_RUN:-}" != 1 ]]; then
   curl --fail --silent --show-error --retry 3 --max-time 60 --request POST \
     --header "AccessKey: $BUNNY_ACCESS_KEY" \
-    'https://api.bunny.net/purge?url=https%3A%2F%2Fnsyte.run%2Frust%2F%2A'
+    'https://api.bunny.net/purge?url=https%3A%2F%2Fnsyte.run%2Fnext%2F%2A'
 fi

@@ -66,7 +66,7 @@ if (
       break;
     case "site":
       writeFileSync(
-        "dist/rust/index.html",
+        "dist/next/index.html",
         renderPage(readFileSync("website/src/next.html", "utf8"), release),
       );
       break;

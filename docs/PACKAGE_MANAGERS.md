@@ -11,7 +11,7 @@ handoff.
 
 Package publishing is exclusive to Stable on `main`. The native recipes in this branch are for
 testing ahead of cutover. The [Next release workflow](../RELEASE.md) offers downloads at
-[the preview site](https://nsyte.run/rust/) and never publishes to package managers.
+[the preview site](https://nsyte.run/next/) and never publishes to package managers.
 
 ### Next Linux release builds
 

@@ -58,7 +58,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: next-site
-          path: dist/rust/
+          path: dist/next/
           if-no-files-found: error
           retention-days: 7
 
@@ -102,7 +102,7 @@ jobs:
         run: ./scripts/release.sh --publish
 
   deploy:
-    name: Deploy only /rust/
+    name: Deploy only /next/
     needs: publish
     if: needs.publish.outputs.deploy == 'true' && github.ref == 'refs/heads/rust' && github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -113,7 +113,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: next-site
-          path: dist/rust
+          path: dist/next
       - name: Confirm the current branch tip and all public downloads again on retries
         id: verify
         env:

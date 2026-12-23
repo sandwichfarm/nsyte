@@ -1,7 +1,7 @@
 **Next is a preview of the Rust rewrite.** Please use a test project and keep Stable for production.
 The channel describes the CLI build. Both channels support the same nsite protocols.
 
-[Choose your platform](https://nsyte.run/rust/) · [Next documentation](https://nsyte.run/rust/docs/)
+[Choose your platform](https://nsyte.run/next/) · [Next documentation](https://nsyte.run/next/docs/)
 · [Report a difference](https://github.com/sandwichfarm/nsyte/issues/new)
 
 Download the file for your system and verify it against `SHA256SUMS`. On macOS and Linux, make the

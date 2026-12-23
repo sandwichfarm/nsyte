@@ -11,7 +11,7 @@ protocols.
 
 ## Download the preview
 
-1. Open [Next downloads](https://nsyte.run/rust/) and choose your platform. The tag and filename
+1. Open [Next downloads](https://nsyte.run/next/) and choose your platform. The tag and filename
    both end in `-rust` before any file extension.
 2. Save the binary and the linked `SHA256SUMS` file in an empty directory. Check the digest for the
    filename you downloaded.

@@ -184,7 +184,7 @@ on PRs into `rust` and on pushes there. A checked push can publish a single `vX.
 for a matching Stable tag. Keep the suffix out of tracked manifests. Never dispatch JSR, package
 manager or main site jobs for a preview.
 
-Next publishes only `/rust/` and `/rust/docs/`. Keep the preview pages out of search indexes. Run
+Next publishes only `/next/` and `/next/docs/`. Keep the preview pages out of search indexes. Run
 `deno task site:build` and `node --test scripts/next-site.test.mjs` for site changes. Use
 `deno task test:packaging` to exercise the installer, release and deployment offline.
 

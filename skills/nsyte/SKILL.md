@@ -93,8 +93,8 @@ nsyte --version
 If this prints a version string, skip to [Project Setup](#project-setup).
 
 Use Stable by default. The installer, package managers and JSR select Stable. For explicit testing
-of the Next preview, use the [Next downloads](https://nsyte.run/rust/) and
-[Next documentation](https://nsyte.run/rust/docs/). Keep the preview alongside Stable and verify
+of the Next preview, use the [Next downloads](https://nsyte.run/next/) and
+[Next documentation](https://nsyte.run/next/docs/). Keep the preview alongside Stable and verify
 that the downloaded executable prints a version ending in `-rust`. Use a test project and test
 credentials. Both channels can access the same credential store and `.nsite/config.json`.
 

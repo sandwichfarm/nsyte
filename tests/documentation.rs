@@ -114,18 +114,18 @@ fn download_instructions_keep_stable_and_next_separate() {
     let website = read("website/src/index.html");
     assert!(website.contains(&format!("<code>{install}</code>")));
     assert!(website.contains(&format!("data-copy=\"{install}\"")));
-    assert!(website.contains("https://nsyte.run/rust/"));
+    assert!(website.contains("https://nsyte.run/next/"));
     let readme = read("README.md");
     assert!(readme.contains(install));
-    assert!(readme.contains("https://nsyte.run/rust/docs/"));
+    assert!(readme.contains("https://nsyte.run/next/docs/"));
     let preview = read("website/src/next.html");
-    assert!(preview.contains("/rust/docs/installation/"));
+    assert!(preview.contains("/next/docs/installation/"));
     assert!(!preview.contains(install));
     let landing = read("docs/.vitepress/theme/components/DocsLanding.vue");
     assert!(landing.contains("withBase('/installation')"));
     assert!(!landing.contains(install));
     let instructions = read("docs/installation.md");
-    assert!(instructions.contains("https://nsyte.run/rust/"));
+    assert!(instructions.contains("https://nsyte.run/next/"));
     assert!(instructions.contains("nsyte-next --version"));
     assert!(instructions.contains(&format!("{install} -s -- --force")));
 }

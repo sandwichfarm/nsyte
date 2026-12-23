@@ -1,15 +1,15 @@
 # Next documentation
 
-The `rust` branch owns the preview downloads at `/rust/` and VitePress site at `/rust/docs/`. Stable
+The `rust` branch owns the preview downloads at `/next/` and VitePress site at `/next/docs/`. Stable
 documentation lives in [main](https://github.com/sandwichfarm/nsyte/tree/main/docs) and is published
 separately at `/docs/`. Edit this branch for Next-specific examples and screenshots.
 
 Use Node.js 22, pnpm (pinned in `docs/package.json`) and Deno 2.x. Run from the repository root.
 
 ```bash
-deno task docs:dev          # live preview under /rust/docs/
-deno task docs:build        # dist/rust/docs/
-deno task site:build        # dist/rust/ with downloads, docs and compressed assets
+deno task docs:dev          # live preview under /next/docs/
+deno task docs:build        # dist/next/docs/
+deno task site:build        # dist/next/ with downloads, docs and compressed assets
 deno task site:serve        # local switcher at http://127.0.0.1:8000/ with Python 3
 node --test scripts/next-site.test.mjs
 ```

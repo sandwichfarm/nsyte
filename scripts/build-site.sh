@@ -3,7 +3,7 @@
 set -euo pipefail
 
 ./scripts/build-docs.sh
-cat website/static/site.css website/src/next.css > dist/rust/site.css
+cat website/static/site.css website/src/next.css > dist/next/site.css
 node scripts/next.mjs site
-node scripts/compress-site-files.mjs dist/rust
-echo "Next downloads and documentation are in dist/rust/"
+node scripts/compress-site-files.mjs dist/next
+echo "Next downloads and documentation are in dist/next/"

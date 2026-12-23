@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { nextRelease } from "./next.mjs";
 
-const root = "dist/rust";
+const root = "dist/next";
 const read = (file) => readFileSync(join(root, file), "utf8");
 const files = readdirSync(root, { recursive: true }).filter((file) => file.endsWith(".html"));
 
@@ -14,11 +14,11 @@ test("the download switcher always starts on Stable and uses separate destinatio
   const stable = readFileSync("website/src/index.html", "utf8");
   const next = read("index.html");
   assert.match(stable, /href="\/" aria-current="page">Stable/);
-  assert.match(stable, /href="https:\/\/nsyte\.run\/rust\/" rel="nofollow">Next/);
+  assert.match(stable, /href="https:\/\/nsyte\.run\/next\/" rel="nofollow">Next/);
   assert.match(stable, /data-copy="curl -fsSL https:\/\/nsyte\.run\/get\/install\.sh \| bash"/);
-  assert.match(next, /href="\/rust\/" aria-current="page">Next/);
+  assert.match(next, /href="\/next\/" aria-current="page">Next/);
   assert.match(next, /href="\/">Stable/);
-  assert.match(next, /href="\/rust\/docs\/installation\/"/);
+  assert.match(next, /href="\/next\/docs\/installation\/"/);
   assert.doesNotMatch(next, /\{\{|<!-- downloads -->|releases\/latest|install\.sh/);
   assert.match(next, /preview of our Rust rewrite/);
 });
@@ -77,11 +77,13 @@ test("every local documentation link and asset stays inside the Next tree and re
   for (const file of files) {
     const html = read(file);
     for (const [, href] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
-      if (/^(?:[a-z]+:|#)/i.test(href)) continue;
+      if (href.startsWith("#")) continue;
       if (file === "index.html" && href === "/") continue;
-      const link = new URL(href, `https://nsyte.run/rust/${file}`);
-      assert.equal(link.origin, "https://nsyte.run", href);
-      assert.ok(link.pathname.startsWith("/rust/"), `${file}: ${href}`);
+      const link = new URL(href, `https://nsyte.run/next/${file}`);
+      if (link.origin !== "https://nsyte.run") continue;
+      // Only explicit cross-channel links may send readers to Stable docs.
+      if (href.startsWith("https://nsyte.run/docs/")) continue;
+      assert.ok(link.pathname.startsWith("/next/"), `${file}: ${href}`);
       const path = join("dist", decodeURIComponent(link.pathname));
       assert.ok([path, path + ".html", join(path, "index.html")].some(hasFile), `${file}: ${href}`);
     }

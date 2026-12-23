@@ -33,7 +33,7 @@ function fixture(t) {
   const cwd = mkdtempSync(join(tmpdir(), "nsyte next "));
   t.after(() => rmSync(cwd, { force: true, recursive: true }));
   for (
-    const dir of [".github", ".changeset", "scripts", "stubs", "src", "artifacts", "dist/rust/docs"]
+    const dir of [".github", ".changeset", "scripts", "stubs", "src", "artifacts", "dist/next/docs"]
   ) {
     mkdirSync(join(cwd, dir), { recursive: true });
   }
@@ -215,19 +215,19 @@ test("a deploy-only retry rechecks the live tip and assets without writing a rel
   }
 });
 
-test("deployment uploads and purges only /rust/, with no writes from a PR", (t) => {
+test("deployment uploads and purges only /next/, with no writes from a PR", (t) => {
   const { run, write } = fixture(t);
   write("dist/index.html", "Stable");
-  write("dist/rust/index.html", "Next");
-  write("dist/rust/docs/index.html", "Next docs");
+  write("dist/next/index.html", "Next");
+  write("dist/next/docs/index.html", "Next docs");
   assert.equal(run("deploy-next", [], { GITHUB_EVENT_NAME: "pull_request" }, false).calls, "");
   assert.equal(run("deploy-next", [], { DRY_RUN: "1" }).calls, "");
   const { calls } = run("deploy-next");
   const requests = calls.trim().split("\n");
   assert.equal(requests.length, 3);
-  assert.match(requests[0], /https:\/\/storage.bunnycdn.com\/nsyte\/rust\/docs\/index.html$/);
-  assert.match(requests[1], /https:\/\/storage.bunnycdn.com\/nsyte\/rust\/index.html$/);
-  assert.ok(decodeURIComponent(requests[2]).endsWith("purge?url=https://nsyte.run/rust/*"));
+  assert.match(requests[0], /https:\/\/storage.bunnycdn.com\/nsyte\/next\/docs\/index.html$/);
+  assert.match(requests[1], /https:\/\/storage.bunnycdn.com\/nsyte\/next\/index.html$/);
+  assert.ok(decodeURIComponent(requests[2]).endsWith("purge?url=https://nsyte.run/next/*"));
 });
 
 test("sync applies only new main changes and records the reviewed snapshot on a topic branch", (t) => {
