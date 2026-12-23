@@ -7,18 +7,13 @@ This document tracks the package-manager surfaces that are wired from
 `.github/workflows/publish-packages.yml`, plus the registries that still require a human account
 handoff.
 
-## Native distributions
+## Release channels
 
-`build-binaries.yml` builds the Rust executable with Cargo. Homebrew, Scoop, WinGet and `nsyte-bin`
-use the release assets. The source AUR packages and Nix build Rust from the checkout. The shell
-installer uses the same GitHub assets directly. The separate `jsr:@nsyte/cli` package runs the
-TypeScript implementation with Deno.
+Package publishing is exclusive to Stable on `main`. The native recipes in this branch are for
+testing ahead of cutover. The [Next release workflow](../RELEASE.md) offers downloads at
+[the preview site](https://nsyte.run/rust/) and never publishes to package managers.
 
-The shell installer checks the executable at `/usr/local/bin/nsyte` on Linux and macOS or
-`$HOME/bin/nsyte.exe` on Windows. During an unattended upgrade, it keeps any separate executable
-earlier on `PATH` and prints the path of the copy it installed.
-
-### Linux release builds
+### Next Linux release builds
 
 The Linux x86-64 download targets glibc 2.28, matching the Debian template. The release workflow
 uses [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild#specify-glibc-version) with

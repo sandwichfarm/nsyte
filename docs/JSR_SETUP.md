@@ -1,8 +1,7 @@
 # JSR Publishing Setup
 
-The JSR package `@nsyte/cli` runs the TypeScript command in `src/cli.ts` with Deno 2.x. GitHub
-Releases distributes the native Rust CLI. Both follow the
-[changesets release process](../RELEASE.md).
+Only `main` publishes the Stable TypeScript CLI from `src/cli.ts` to `@nsyte/cli`. Next prereleases
+run without JSR or Deno. See [the channel guide](../RELEASE.md).
 
 ## Prerequisites
 
@@ -40,17 +39,16 @@ using OIDC.
 ### 3. Package Configuration
 
 The root `deno.json` declares the package name `@nsyte/cli` and exports `./src/cli.ts`. The Version
-Packages PR synchronizes the release version across the JSR manifest, the private changesets package
-and Cargo. Run `deno task version --check` to verify them together.
+Packages PR on `main` synchronizes the JSR manifest and private changesets package.
 
 ## How It Works
 
 1. After a Version Packages PR merges, `changesets.yml` invokes `release.yml` with the version in
    `deno.json`.
-2. `build-binaries.yml` builds and checks the native binaries.
+2. `release.yml` builds the Stable binaries with Deno.
 3. The JSR job checks for an existing version. For a new version, it runs a dry run and uses GitHub
    Actions OIDC to publish the TypeScript package unless the workflow is in dry-run mode.
-4. The GitHub release job publishes the native binaries and dispatches package updates.
+4. The GitHub release job publishes the Stable binaries and dispatches package updates.
 
 To install the JSR package, use
 
