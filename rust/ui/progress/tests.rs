@@ -1,7 +1,8 @@
 use super::*;
+use crate::test_pty::Pty;
 use crate::ui::{TerminalGuard, strip_ansi};
-use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use std::{env, io::Read, sync::mpsc};
+use portable_pty::{CommandBuilder, PtySize};
+use std::env;
 
 fn sample() -> ProgressData {
     ProgressData {
@@ -209,6 +210,8 @@ fn download_and_progress_lifecycle() {
 const CHILD_MODE: &str = "NSYTE_PROGRESS_TEST_MODE";
 
 fn child_progress(interrupt: bool) {
+    #[cfg(windows)]
+    crate::ui::init_ansi();
     assert!(io::stdin().is_terminal() && io::stdout().is_terminal());
     let was_raw = terminal::is_raw_mode_enabled().unwrap();
     {
@@ -237,8 +240,16 @@ fn child_progress(interrupt: bool) {
         assert!(Instant::now() < deadline, "no input from parent");
         thread::sleep(Duration::from_millis(10));
     }
-    progress.stop();
+    // Keep the collapsed frame on screen until the parent has seen it.
+    // ConPTY coalesces rapid redraws, including the final clear on stop.
+    progress.finish(false);
     assert_eq!(terminal::is_raw_mode_enabled().unwrap(), was_raw);
+    {
+        let _raw = RawMode::enter().unwrap();
+        println!("\r\ncollapsed-ready");
+        while !matches!(event::read().unwrap(), Event::Key(key) if key.code == KeyCode::Enter) {}
+    }
+    progress.stop();
     progress.complete(true, "finished");
 }
 
@@ -249,15 +260,11 @@ fn keyboard_session() {
         return;
     }
     for (mode, exit) in [("finish", 0), ("interrupt", 130)] {
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows: 30,
-                cols: 180,
-                ..Default::default()
-            })
-            .unwrap();
-        let mut reader = pair.master.try_clone_reader().unwrap();
-        let mut keys = pair.master.take_writer().unwrap();
+        let size = PtySize {
+            rows: 30,
+            cols: 180,
+            ..Default::default()
+        };
         let mut command = CommandBuilder::new(env::current_exe().unwrap());
         command.args([
             "--exact",
@@ -268,60 +275,50 @@ fn keyboard_session() {
         command.env("NO_COLOR", "1");
         command.env_remove("FORCE_COLOR");
         command.env("TERM", "xterm-256color");
-        let mut child = pair.slave.spawn_command(command).unwrap();
-        drop(pair.slave);
-        let (sender, receiver) = mpsc::channel();
-        let worker = thread::spawn(move || {
-            let mut buf = [0; 4096];
-            while let Ok(count) = reader.read(&mut buf) {
-                if count == 0 || sender.send(buf[..count].to_vec()).is_err() {
-                    break;
-                }
-            }
-        });
+        let mut pty = Pty::spawn(command, size);
+        let mut terminal = vt100::Parser::new(size.rows, size.cols, 0);
         let mut bytes = Vec::new();
         let deadline = Instant::now() + Duration::from_secs(12);
-        let mut expanded = false;
-        let mut completed = false;
+        let mut step = 0;
         let result = loop {
-            if let Some(result) = child.try_wait().unwrap() {
+            if let Some(result) = pty.child.try_wait().unwrap() {
                 break result;
             }
-            assert!(Instant::now() < deadline, "keyboard session did not finish");
-            let Ok(chunk) = receiver.recv_timeout(Duration::from_millis(10)) else {
+            assert!(
+                Instant::now() < deadline,
+                "keyboard session stalled at step {step}: {:?}",
+                terminal.screen().contents()
+            );
+            let Ok(chunk) = pty.output.recv_timeout(Duration::from_millis(10)) else {
                 thread::yield_now();
                 continue;
             };
             bytes.extend_from_slice(&chunk);
-            let output = String::from_utf8_lossy(&bytes);
-            if !expanded && output.contains("[s] servers") {
-                keys.write_all(b"zs").unwrap();
-                keys.flush().unwrap();
-                expanded = true;
+            terminal.process(&chunk);
+            let screen = terminal.screen().contents();
+            match step {
+                0 if screen.contains("[s] servers") => pty.send(b"zs"),
+                1 if screen.contains("expanded-ready")
+                    && screen.contains("probe.invalid")
+                    && screen.contains("[s] hide servers") =>
+                {
+                    pty.send(if exit == 130 { b"\x03" } else { b"s" });
+                }
+                2 if screen.contains("collapsed-ready") && screen.contains("[s] servers") => {
+                    pty.send(b"\r")
+                }
+                _ => continue,
             }
-            if !completed && output.contains("expanded-ready") {
-                keys.write_all(if exit == 130 { b"\x03" } else { b"s" })
-                    .unwrap();
-                keys.flush().unwrap();
-                completed = true;
-            }
+            step += 1;
         };
         // Closing the master is required to finish draining ConPTY on Windows.
-        drop(keys);
-        drop(pair.master);
-        worker.join().unwrap();
-        bytes.extend(receiver.into_iter().flatten());
+        drop(pty.master.take());
+        bytes.extend(pty.output.iter().flatten());
         let output = String::from_utf8_lossy(&bytes);
         assert_eq!(result.exit_code(), exit, "{output:?}");
-        assert!(
-            output.contains("probe.invalid") && output.contains("[s] hide servers"),
-            "{output:?}"
-        );
+        assert_eq!(step, if exit == 0 { 3 } else { 2 }, "{output:?}");
         if exit == 0 {
-            assert!(
-                output.contains("SUCCESS: finished") && output.matches("[s] servers").count() == 2,
-                "{output:?}"
-            );
+            assert!(output.contains("SUCCESS: finished"), "{output:?}");
         }
         #[cfg(unix)]
         for code in ["\x1b[?1049h", "\x1b[?25l", "\x1b[?25h", "\x1b[?1049l"] {

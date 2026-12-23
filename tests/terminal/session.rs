@@ -3,19 +3,19 @@
 
 use std::{
     env,
-    io::{Read, Write},
     path::Path,
-    sync::{
-        Arc, Mutex,
-        mpsc::{self, Receiver, RecvTimeoutError},
-    },
+    sync::mpsc::RecvTimeoutError,
     thread,
     time::{Duration, Instant},
 };
 
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{CommandBuilder, PtySize};
 use unicode_width::UnicodeWidthStr;
-use vt100::{Callbacks, Color, Parser, Screen};
+use vt100::{Color, Parser, Screen};
+
+#[path = "pty.rs"]
+mod pty;
+use pty::Pty;
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 pub const DOWN: &str = "\x1b[B";
@@ -25,52 +25,8 @@ pub const ENTER: &str = "\r";
 pub const BACKSPACE: &str = "\x7f";
 pub const CTRL_C: &str = "\x03";
 
-// portable-pty asks ConPTY to inherit the cursor. Windows can wait for both
-// these reports while attaching a child, before spawn_command has returned.
-// Use the VT parser so split reads and unrelated controls are harmless.
-#[derive(Default)]
-struct Startup {
-    replies: Vec<u8>,
-    complete: bool,
-}
-
-impl Callbacks for Startup {
-    fn unhandled_csi(
-        &mut self,
-        _: &mut Screen,
-        first: Option<u8>,
-        second: Option<u8>,
-        params: &[&[u16]],
-        command: char,
-    ) {
-        if self.complete || first.is_some() || second.is_some() {
-            return;
-        }
-        match (command, params) {
-            // The test always starts with an empty screen at the top left.
-            ('n', &[&[6]]) => self.replies.extend_from_slice(b"\x1b[1;1R"),
-            ('c', &[] | &[&[0]]) => {
-                self.replies.extend_from_slice(b"\x1b[?1;2c");
-                self.complete = true;
-            }
-            _ => {}
-        }
-    }
-}
-
-type Input = Arc<Mutex<Box<dyn Write + Send>>>;
-
-fn write_input(keys: &Input, bytes: &[u8]) -> std::io::Result<()> {
-    let mut keys = keys.lock().unwrap();
-    keys.write_all(bytes)?;
-    keys.flush()
-}
-
 pub struct Terminal {
-    child: Box<dyn Child + Send + Sync>,
-    master: Option<Box<dyn MasterPty + Send>>,
-    keys: Input,
-    output: Receiver<Vec<u8>>,
+    pty: Pty,
     parser: Parser,
     private: bool,
 }
@@ -94,7 +50,6 @@ impl Terminal {
             cols: 132,
             ..Default::default()
         };
-        let pair = native_pty_system().openpty(size).unwrap();
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_nsyte"));
         command.args(args);
         command.cwd(directory);
@@ -131,52 +86,8 @@ impl Terminal {
         command.env("NSYTE_BROADCAST_RELAYS", relay);
         command.env("NSYTE_DEFAULT_SERVERS", "");
 
-        let mut reader = pair.master.try_clone_reader().unwrap();
-        let keys = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
-        let mut startup = cfg!(windows).then(|| {
-            (
-                Parser::new_with_callbacks(size.rows, size.cols, 0, Startup::default()),
-                Arc::clone(&keys),
-            )
-        });
-        let (sender, output) = mpsc::channel();
-        // Drain output before launching the client and until after ConPTY
-        // closes. ClosePseudoConsole can block on a synchronous output pipe.
-        thread::spawn(move || {
-            let mut buffer = [0; 8192];
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) => break,
-                    Ok(n) => {
-                        if let Some((parser, input)) = startup.as_mut() {
-                            parser.process(&buffer[..n]);
-                            let startup_state = parser.callbacks_mut();
-                            if !startup_state.replies.is_empty() {
-                                if write_input(input, &startup_state.replies).is_err() {
-                                    break;
-                                }
-                                startup_state.replies.clear();
-                            }
-                            if startup_state.complete || !parser.screen().contents().is_empty() {
-                                startup = None;
-                            }
-                        }
-                        if sender.send(buffer[..n].to_vec()).is_err() {
-                            break;
-                        }
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => break,
-                }
-            }
-        });
-        let child = pair.slave.spawn_command(command).unwrap();
-        drop(pair.slave);
         Self {
-            child,
-            master: Some(pair.master),
-            keys,
-            output,
+            pty: Pty::spawn(command, size),
             parser: Parser::new(size.rows, size.cols, 0),
             private: false,
         }
@@ -190,7 +101,8 @@ impl Terminal {
 
     pub fn resize(&mut self, rows: u16, cols: u16) {
         self.parser.screen_mut().set_size(rows, cols);
-        self.master
+        self.pty
+            .master
             .as_ref()
             .unwrap()
             .resize(PtySize {
@@ -232,7 +144,7 @@ impl Terminal {
     }
 
     pub fn send(&mut self, keys: &str) {
-        write_input(&self.keys, keys.as_bytes()).unwrap();
+        self.pty.send(keys.as_bytes());
     }
 
     /// A password or raw-mode prompt can be flushed before the terminal mode
@@ -241,7 +153,7 @@ impl Terminal {
         #[cfg(unix)]
         {
             let deadline = Instant::now() + TIMEOUT;
-            let master = self.master.as_ref().unwrap();
+            let master = self.pty.master.as_ref().unwrap();
             while master.get_termios().is_some_and(|mode| {
                 mode.local_flags
                     .iter_names()
@@ -294,7 +206,7 @@ impl Terminal {
                 "Waiting for {label:?}\n{}",
                 self.diagnostic()
             );
-            match self.output.recv_timeout(remaining) {
+            match self.pty.output.recv_timeout(remaining) {
                 Ok(bytes) => self.parser.process(&bytes),
                 Err(error) => panic!("Waiting for {label:?}: {error}\n{}", self.diagnostic()),
             }
@@ -315,7 +227,7 @@ impl Terminal {
     pub fn exit(mut self, code: u32) -> String {
         let deadline = Instant::now() + TIMEOUT;
         let status = loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
+            if let Some(status) = self.pty.child.try_wait().unwrap() {
                 break status;
             }
             assert!(
@@ -323,16 +235,17 @@ impl Terminal {
                 "CLI did not exit\n{}",
                 self.diagnostic()
             );
-            match self.output.recv_timeout(Duration::from_millis(10)) {
+            match self.pty.output.recv_timeout(Duration::from_millis(10)) {
                 Ok(bytes) => self.parser.process(&bytes),
                 Err(RecvTimeoutError::Disconnected) => thread::yield_now(),
                 Err(RecvTimeoutError::Timeout) => (),
             }
         };
         // Close ConPTY on Windows before waiting for its output pipe to close.
-        drop(self.master.take());
+        drop(self.pty.master.take());
         loop {
             match self
+                .pty
                 .output
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
@@ -357,19 +270,9 @@ impl Terminal {
     }
 }
 
-impl Drop for Terminal {
-    fn drop(&mut self) {
-        // A failed assertion must not strand a process waiting for a keypress.
-        if self.child.try_wait().is_ok_and(|status| status.is_none()) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
-    }
-}
-
 #[test]
 fn conpty_startup_answers_fragmented_queries_before_the_application_screen() {
-    let mut parser = Parser::new_with_callbacks(1, 1, 0, Startup::default());
+    let mut parser = Parser::new_with_callbacks(1, 1, 0, pty::Startup::default());
     for byte in b"\x1b[6n\x1b[c\x1b[?9001h\x1b[?1004h" {
         parser.process(&[*byte]);
     }

@@ -86,7 +86,7 @@ jobs:
 
       - name: Test native CLI
         if: inputs.test
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
 
       - name: Verify the native runner architecture
         run: |

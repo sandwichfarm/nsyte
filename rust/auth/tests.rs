@@ -337,17 +337,17 @@ async fn large_nip44_payloads_include_both_sides_of_the_extended_prefix_boundary
 /// Interrupt, decline, then accept the same mismatch on a real, masked terminal.
 #[tokio::test]
 async fn interactive_confirmation_keeps_the_entered_key_private() -> Result<()> {
-    use portable_pty::{CommandBuilder, PtySize, native_pty_system};
+    use crate::test_pty::Pty;
+    use portable_pty::{CommandBuilder, PtySize};
     use std::{
         env,
-        io::{Read, Write},
-        sync::mpsc,
-        thread,
         time::{Duration, Instant},
     };
 
     const CHILD: &str = "NSYTE_AUTH_TERMINAL_CHILD";
     if env::var_os(CHILD).is_some() {
+        #[cfg(windows)]
+        crate::ui::init_ansi();
         let config = Config {
             bunker_pubkey: Some("ee".repeat(32)),
             ..Default::default()
@@ -357,6 +357,8 @@ async fn interactive_confirmation_keeps_the_entered_key_private() -> Result<()> 
         for _ in 0..2 {
             let err = signer(&prompt_args(), &config).await.unwrap_err();
             assert_eq!(err.downcast_ref::<Exit>().unwrap().0, 130);
+            // Give each attempt its own row. ConPTY sends only changed cells.
+            println!("\r");
         }
         let declined = signer(&prompt_args(), &config).await.unwrap_err();
         assert_eq!(declined.downcast_ref::<Exit>().unwrap().0, 1);
@@ -380,26 +382,15 @@ async fn interactive_confirmation_keeps_the_entered_key_private() -> Result<()> 
     for key in ["HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME"] {
         command.env(key, dir.path());
     }
-    let pair = native_pty_system().openpty(PtySize {
-        rows: 25,
+    let size = PtySize {
+        rows: 40,
         cols: 132,
         ..Default::default()
-    })?;
-    let mut output = pair.master.try_clone_reader()?;
-    let mut input = pair.master.take_writer()?;
-    let mut child = pair.slave.spawn_command(command)?;
-    drop(pair.slave);
-    let (send, receive) = mpsc::channel();
-    thread::spawn(move || {
-        let mut buf = [0; 4096];
-        while let Ok(n) = output.read(&mut buf) {
-            if n == 0 || send.send(buf[..n].to_vec()).is_err() {
-                break;
-            }
-        }
-    });
-    let mut screen = String::new();
-    let mut consumed = 0;
+    };
+    let mut pty = Pty::spawn(command, size);
+    let mut terminal = vt100::Parser::new(size.rows, size.cols, 0);
+    let mut transcript = Vec::new();
+    let mut consumed = None;
     let mut answers = [
         ("Enter your nsec or nbunksec:", "\x03".into()),
         ("Enter your nsec or nbunksec:", format!("{}\r", nsec())),
@@ -413,29 +404,35 @@ async fn interactive_confirmation_keeps_the_entered_key_private() -> Result<()> 
     .peekable();
     let deadline = Instant::now() + Duration::from_secs(15);
     let status = loop {
-        if let Ok(bytes) = receive.recv_timeout(Duration::from_millis(10)) {
-            screen.push_str(&String::from_utf8_lossy(&bytes));
+        if let Ok(bytes) = pty.output.recv_timeout(Duration::from_millis(10)) {
+            transcript.extend_from_slice(&bytes);
+            terminal.process(&bytes);
+            let screen = terminal.screen();
+            let row = screen.cursor_position().0;
+            let line = screen.rows(0, size.cols).nth(row.into()).unwrap();
             if let Some((_, answer)) =
-                answers.next_if(|(text, _)| screen[consumed..].contains(text))
+                answers.next_if(|(text, _)| consumed != Some(row) && line.contains(text))
             {
-                consumed = screen.len();
-                input.write_all(answer.as_bytes())?;
-                input.flush()?;
+                consumed = Some(row);
+                pty.send(answer.as_bytes());
             }
         }
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = pty.child.try_wait()? {
             break status;
         }
         if Instant::now() > deadline {
-            child.kill()?;
-            child.wait()?;
-            bail!("Timed out waiting for the account confirmation prompt");
+            bail!(
+                "Timed out waiting for the account confirmation prompt ({} answers left)",
+                answers.len()
+            );
         }
     };
     assert!(status.success());
     assert_eq!(answers.len(), 0);
+    let screen = terminal.screen().contents();
     assert!(screen.contains(&"*".repeat(nsec().len())));
     assert!(!screen.contains(&nsec()));
+    assert!(!String::from_utf8_lossy(&transcript).contains(&nsec()));
     Ok(())
 }
 

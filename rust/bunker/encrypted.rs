@@ -109,6 +109,9 @@ pub(super) struct Records {
 
 impl Records {
     pub fn load(dir: &Path) -> Result<Self> {
+        // On Windows a regular file in place of the parent directory also
+        // produces NotFound. Only a missing credential file means an empty store.
+        ensure!(dir.is_dir(), "Expected a credential storage directory");
         let path = dir.join("secrets.enc");
         ensure!(!path.is_symlink(), "Expected a regular secrets.enc file");
         let file = match File::open(path) {
@@ -287,6 +290,20 @@ mod tests {
         assert_eq!(*db.get(&key, "ok")?.unwrap(), "mock-bunker-connection");
         db.save(temp.path())?;
         assert_eq!(serde_json::from_slice::<Value>(&fs::read(path)?)?, original);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_credential_file_is_not_treated_as_an_empty_store() -> Result<()> {
+        // A socket cannot be opened as a file, even when tests run as root.
+        let temp = tempdir()?;
+        let path = temp.path().join("secrets.enc");
+        let _socket = std::os::unix::net::UnixListener::bind(&path)?;
+        let error = Records::load(temp.path()).err().unwrap();
+        let cause = error.downcast_ref::<std::io::Error>().unwrap();
+        assert_ne!(cause.kind(), ErrorKind::NotFound);
+        assert!(path.exists());
         Ok(())
     }
 
