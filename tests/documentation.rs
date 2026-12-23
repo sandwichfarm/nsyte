@@ -109,16 +109,23 @@ fn complete_configuration_examples_load() {
 }
 
 #[test]
-fn installer_instructions_use_the_published_path() {
+fn download_instructions_keep_stable_and_next_separate() {
     let install = "curl -fsSL https://nsyte.run/get/install.sh | bash";
-    for path in [
-        "README.md",
-        "docs/installation.md",
-        "docs/.vitepress/theme/components/DocsLanding.vue",
-    ] {
-        assert!(read(path).contains(install), "{path}");
-    }
     let website = read("website/src/index.html");
     assert!(website.contains(&format!("<code>{install}</code>")));
     assert!(website.contains(&format!("data-copy=\"{install}\"")));
+    assert!(website.contains("https://nsyte.run/rust/"));
+    let readme = read("README.md");
+    assert!(readme.contains(install));
+    assert!(readme.contains("https://nsyte.run/rust/docs/"));
+    let preview = read("website/src/next.html");
+    assert!(preview.contains("/rust/docs/installation/"));
+    assert!(!preview.contains(install));
+    let landing = read("docs/.vitepress/theme/components/DocsLanding.vue");
+    assert!(landing.contains("withBase('/installation')"));
+    assert!(!landing.contains(install));
+    let instructions = read("docs/installation.md");
+    assert!(instructions.contains("https://nsyte.run/rust/"));
+    assert!(instructions.contains("nsyte-next --version"));
+    assert!(instructions.contains(&format!("{install} -s -- --force")));
 }

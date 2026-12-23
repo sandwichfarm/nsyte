@@ -82,16 +82,16 @@ For changes to nsyte itself, install Git, stable Rust, Cargo and your platform's
 these commands from a checkout.
 
 ```bash
-git clone https://github.com/sandwichfarm/nsyte.git
-cd nsyte
+git clone --branch rust https://github.com/sandwichfarm/nsyte.git nsyte-next-src
+cd nsyte-next-src
 cargo run --locked -- --help
 cargo test --locked
 cargo build --locked --release
 ```
 
-The executable is `target/release/nsyte` or `target\release\nsyte.exe` on Windows. Use
-`cargo install --locked --path .` to install your checkout. With Deno 2.x installed, the existing
-`deno task dev`, `deno task test` and `deno task compile` shortcuts also invoke Cargo.
+The executable is `target/release/nsyte` or `target\release\nsyte.exe` on Windows. Run it directly
+to keep Stable on your path. With Deno 2.x installed, the existing `deno task dev`, `deno task test`
+and `deno task compile` shortcuts also invoke Cargo.
 
 ### JSR and TypeScript development
 
@@ -106,9 +106,9 @@ cargo test --locked --test parity --test documentation
 deno task check-doc-drift
 ```
 
-To install the local TypeScript source as a command, run
-`deno install -A -f -g -n nsyte src/cli.ts`. If another `nsyte` is installed, check your shell's
-search order as described in [Installation](../installation.md#verification-and-troubleshooting).
+Compare the two commands in the same project with test credentials. See
+[Installation](../installation.md#verification-and-troubleshooting) if the shell finds a different
+binary.
 
 ### Debug Mode
 

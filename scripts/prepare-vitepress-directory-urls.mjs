@@ -3,7 +3,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
-const docsRoot = path.resolve("dist/docs");
+const docsRoot = path.resolve("dist/rust/docs");
 const sourceAssets = path.resolve("docs/assets");
 const targetAssets = path.join(docsRoot, "assets");
 
@@ -41,7 +41,9 @@ async function copyDirectory(source, target) {
 }
 
 if (!(await exists(docsRoot))) {
-  console.error("dist/docs does not exist. Run the VitePress build first.");
+  console.error(
+    "dist/rust/docs does not exist. Run the VitePress build first.",
+  );
   process.exit(1);
 }
 

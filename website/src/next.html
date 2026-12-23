@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Download nsyte Next · {{ tag }}</title>
+    <link rel="icon" type="image/svg+xml" href="/rust/docs/assets/favicon.svg">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap">
+    <link rel="stylesheet" href="/rust/site.css">
+  </head>
+  <body>
+    <main class="hero">
+      <div class="hero-content">
+        <div class="hero-text">
+          <h1 class="hero-title">nsyte</h1>
+          <p
+            class="hero-tagline">Unstoppable publishing for the sovereign web</p>
+        </div>
+
+        <nav class="top-nav" aria-label="Primary">
+          <a href="/rust/docs/">Next docs</a>
+          <a href="https://github.com/sandwichfarm/nsyte/tree/rust">GitHub</a>
+          <a
+            href="https://github.com/sandwichfarm/nsyte/releases/tag/{{tag}}">Release notes</a>
+        </nav>
+
+        <div class="install-component" id="install">
+          <nav class="channels" aria-label="Release channel">
+            <a href="/">Stable</a>
+            <a href="/rust/" aria-current="page">Next <span>Preview</span></a>
+          </nav>
+          <p class="channel-description">
+            Next is a preview of our Rust rewrite. Try it in a test project and keep Stable for production.
+          </p>
+          <h2 class="download-title">Download Next <code>{{ tag }}</code></h2>
+          <div class="downloads">
+            <!-- downloads -->
+          </div>
+          <div class="download-help">
+            <a href="/rust/docs/installation/">Run alongside Stable</a>
+            <a href="{{url}}/SHA256SUMS">SHA-256 checksums</a>
+            <a
+              href="https://github.com/sandwichfarm/nsyte/issues/new">Report an issue</a>
+          </div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>

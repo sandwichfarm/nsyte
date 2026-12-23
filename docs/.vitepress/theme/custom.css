@@ -313,7 +313,7 @@ body {
   align-items: center;
   border-bottom: 1px solid var(--cyber-border);
   display: flex;
-  min-height: min(76vh, 720px);
+  min-height: min(60vh, 600px);
   overflow: hidden;
   position: relative;
 }
@@ -350,7 +350,7 @@ body {
 .docs-landing h1 {
   color: var(--cyber-text);
   font-family: var(--cyber-font-sans);
-  font-size: clamp(3rem, 12vw, 7rem);
+  font-size: clamp(2rem, 10vw, 5rem);
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1;
@@ -365,6 +365,7 @@ body {
 }
 
 .docs-landing-tagline {
+  text-wrap: balance;
   color: var(--cyber-text-secondary);
   font-family: var(--cyber-font-mono);
   font-size: clamp(0.95rem, 2vw, 1.15rem);
@@ -383,12 +384,9 @@ body {
   padding: 0.75rem 1rem;
 }
 
-.docs-landing-command code {
-  color: var(--cyber-text);
-  font-family: var(--cyber-font-mono);
-  font-size: 13px;
-  overflow-x: auto;
-  white-space: nowrap;
+.docs-landing-command:hover,
+.docs-landing-command:focus-visible {
+  border-color: var(--cyber-accent);
 }
 
 .docs-landing-sections {
@@ -448,11 +446,15 @@ body {
   }
 
   .docs-landing-hero {
-    min-height: 68vh;
+    min-height: 54vh;
   }
 
   .docs-landing-inner {
-    padding: 4rem 1rem;
+    padding: 3rem 1rem;
+  }
+
+  .docs-landing h1 {
+    font-size: clamp(2rem, 11vw, 3.25rem);
   }
 
   .docs-landing-sections {
