@@ -75,38 +75,28 @@ command_exists() {
     command -v "$1" >/dev/null 2>&1
 }
 
-# Check if nsyte is already installed and get version
+# Only compare the version at the location managed by this installer. An
+# unrelated copy earlier on PATH must not suppress a new install or upgrade.
 check_existing_installation() {
-    if command_exists nsyte; then
-        INSTALLED_PATH=$(which nsyte)
-        INSTALLED_VERSION=$(nsyte --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
-        print_info "Found existing nsyte installation at: $INSTALLED_PATH"
-        print_info "Installed version: $INSTALLED_VERSION"
-        return 0
-    else
+    local installed_path="$INSTALL_DIR/$BINARY_NAME"
+    if [ ! -f "$installed_path" ]; then
         return 1
     fi
+    INSTALLED_VERSION=$("$installed_path" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
+    print_info "Found existing nsyte installation at: $installed_path"
+    print_info "Installed version: $INSTALLED_VERSION"
 }
 
-# Prompt user for yes/no question
+# Never consume piped script input or try to acquire a controlling terminal.
 prompt_yes_no() {
     local prompt="$1"
     local response
-    
-    # Check if stdin is a terminal
-    if [ ! -t 0 ]; then
-        # We're being piped, so we need to read from the controlling terminal
-        if [ -e /dev/tty ]; then
-            exec < /dev/tty
-        else
-            print_warning "Cannot prompt for input when running non-interactively"
-            print_info "Keeping existing installation"
-            return 1
-        fi
+    if [[ ! -t 0 || ! -t 1 || -n "${CI:-}" ]]; then
+        return 1
     fi
-    
+
     while true; do
-        read -p "$prompt (y/n): " response
+        read -r -p "$prompt (y/n): " response || return 1
         case $response in
             [Yy]* ) return 0;;
             [Nn]* ) return 1;;
@@ -115,39 +105,31 @@ prompt_yes_no() {
     done
 }
 
-# Handle other installation paths
+# Offer to resolve a PATH conflict only after verifying the new installation.
 handle_other_installations() {
-    local expected_path="$1"
-    local current_path="$2"
-    
-    # Normalize paths by removing trailing slashes
-    expected_path="${expected_path%/}"
-    current_path="${current_path%/}"
-    
-    # Check if the current installation is in a different location
-    if [ "$current_path" != "$expected_path/$BINARY_NAME" ] && [ "$current_path" != "$expected_path/nsyte.exe" ]; then
-        print_warning "Found nsyte installed at: $current_path"
-        print_warning "This installation is not managed by this install script."
-        print_info "This script installs to: $expected_path"
-        
-        echo ""
-        if prompt_yes_no "Would you like to remove the installation at $current_path?"; then
-            print_info "Removing $current_path..."
-            if [ -w "$(dirname "$current_path")" ]; then
-                rm -f "$current_path"
-            else
-                print_info "Administrator access required to remove $current_path"
-                sudo rm -f "$current_path"
-            fi
-            print_success "Removed installation at $current_path"
-            return 0
-        else
-            print_warning "Keeping existing installation at $current_path"
-            print_warning "This may cause PATH conflicts. The first nsyte in your PATH will be used."
-            return 1
-        fi
+    local current_path="$1"
+    local managed_path="$INSTALL_DIR/$BINARY_NAME"
+    if [[ ! -f "$current_path" || "$current_path" -ef "$managed_path" ]]; then
+        return 0
     fi
-    return 0
+
+    print_warning "Found nsyte installed at: $current_path"
+    print_warning "This installation is not managed by this install script."
+    print_info "This script installs to: $INSTALL_DIR"
+    if prompt_yes_no "Would you like to remove the installation at $current_path?"; then
+        print_info "Removing $current_path..."
+        if [ -w "$(dirname "$current_path")" ]; then
+            rm -f -- "$current_path"
+        else
+            print_info "Administrator access required to remove $current_path"
+            sudo rm -f -- "$current_path"
+        fi
+        print_success "Removed installation at $current_path"
+    else
+        print_warning "Keeping existing installation at $current_path"
+        print_warning "This may cause PATH conflicts. The first nsyte in your PATH will be used."
+        print_info "Run '$managed_path --version' to check this installation."
+    fi
 }
 
 # Compare semantic versions
@@ -195,8 +177,8 @@ get_latest_release() {
         print_error "Neither curl nor wget found. Please install curl or wget and try again."
     fi
     
-    VERSION=$(echo "$LATEST_RELEASE" | grep '"tag_name":' | sed -E 's/.*"([^"]+)".*/\1/')
-    if [ -z "$VERSION" ]; then
+    VERSION=$(sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' <<< "$LATEST_RELEASE")
+    if [[ ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         print_error "Could not determine latest version. Please check your internet connection."
     fi
     
@@ -234,7 +216,6 @@ install_binary() {
                 BINARY_URL="https://github.com/$REPO/releases/download/$VERSION/nsyte-${macos_suffix}"
                 legacy_url="https://github.com/$REPO/releases/download/$VERSION/nsyte-macos"
             fi
-            INSTALL_DIR="/usr/local/bin"
             ;;
         linux)
             if [ "$USE_COMPRESSED" = true ]; then
@@ -242,7 +223,6 @@ install_binary() {
             else
                 BINARY_URL="https://github.com/$REPO/releases/download/$VERSION/nsyte-linux"
             fi
-            INSTALL_DIR="/usr/local/bin"
             ;;
         windows)
             if [ "$USE_COMPRESSED" = true ]; then
@@ -250,8 +230,6 @@ install_binary() {
             else
                 BINARY_URL="https://github.com/$REPO/releases/download/$VERSION/nsyte-windows.exe"
             fi
-            BINARY_NAME="nsyte.exe"
-            INSTALL_DIR="$HOME/bin"
             ;;
     esac
     
@@ -263,13 +241,14 @@ install_binary() {
     fi
     
     if [ "$USE_COMPRESSED" = true ]; then
-        print_info "Downloading compressed nsyte $VERSION (~23MB)..."
+        print_info "Downloading compressed nsyte $VERSION..."
     else
-        print_info "Downloading nsyte $VERSION (~100MB)..."
+        print_info "Downloading nsyte $VERSION..."
     fi
     
     # Create temp file
     TEMP_FILE=$(mktemp)
+    trap 'rm -f -- "$TEMP_FILE"' EXIT
     
     # Download binary
     if command_exists curl; then
@@ -385,7 +364,7 @@ parse_args() {
                 echo ""
                 echo "Options:"
                 echo "  -f, --force       Force installation even if version is already up to date"
-                echo "  -c, --compressed  Install compressed executable (~23MB instead of ~100MB)"
+                echo "  -c, --compressed  Install compressed executable where available"
                 echo "  -h, --help        Show this help message"
                 exit 0
                 ;;
@@ -411,26 +390,25 @@ main() {
     # Determine expected install directory based on OS
     case "$OS" in
         macos|linux)
-            EXPECTED_INSTALL_DIR="/usr/local/bin"
             INSTALL_DIR="/usr/local/bin"
             ;;
         windows)
-            EXPECTED_INSTALL_DIR="$HOME/bin"
             INSTALL_DIR="$HOME/bin"
             BINARY_NAME="nsyte.exe"
             ;;
     esac
     
     # Check for existing installation
+    local was_installed=false
+    local path_binary
+    path_binary=$(command -v nsyte || true)
     if check_existing_installation; then
-        # Handle installations in other locations
-        handle_other_installations "$EXPECTED_INSTALL_DIR" "$INSTALLED_PATH"
-        
+        was_installed=true
         get_latest_release
         
         # Compare versions
-        compare_versions "${VERSION#v}" "${INSTALLED_VERSION#v}"
-        local comparison_result=$?
+        local comparison_result=0
+        compare_versions "${VERSION#v}" "${INSTALLED_VERSION#v}" || comparison_result=$?
         
         if [ $comparison_result -eq 2 ] && [ "$FORCE_INSTALL" = false ]; then
             print_success "nsyte is already up to date (version $INSTALLED_VERSION)"
@@ -455,16 +433,12 @@ main() {
     install_binary
     
     echo ""
-    # Save the previous version before checking new installation
     local prev_version="$INSTALLED_VERSION"
-    local was_installed=false
-    if check_existing_installation >/dev/null 2>&1; then
-        was_installed=true
-    fi
     
     # Verify the installation by checking the specific binary we just installed
     if [ -f "$INSTALL_DIR/$BINARY_NAME" ] && "$INSTALL_DIR/$BINARY_NAME" --version >/dev/null 2>&1; then
-        local new_version=$("$INSTALL_DIR/$BINARY_NAME" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
+        local new_version
+        new_version=$("$INSTALL_DIR/$BINARY_NAME" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || echo "unknown")
         
         if [ "$was_installed" = true ] && [ "$prev_version" != "${new_version#v}" ]; then
             print_success "Upgrade complete!"
@@ -474,6 +448,7 @@ main() {
         fi
         
         print_info "Run 'nsyte --version' to verify the installation"
+        handle_other_installations "$path_binary"
         
         # Only show init message for new installations
         if [ "$was_installed" = false ]; then
