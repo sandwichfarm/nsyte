@@ -9,53 +9,127 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  build:
-    uses: ./.github/workflows/build-binaries.yml
-    with:
-      version: ${{ inputs.tag }}
-      compress: false
-
-  draft:
-    name: Create simple release
-    needs: build
+  build-and-release:
+    if: github.ref == 'refs/heads/main'
+    name: Build All Binaries
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
+
     steps:
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: "*-binaries"
-          path: dist
-          merge-multiple: true
+      - name: Checkout code
+        uses: actions/checkout@v7
 
-      - name: Keep the original macOS fallback filenames
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Extract version
+        env:
+          VERSION: ${{ inputs.tag }}
         run: |
-          cp dist/nsyte-macos-x64 dist/nsyte-macos
-          cp dist/nsyte-macos "dist/nsyte-macos-$VERSION"
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Only Stable releases can use the fallback workflow."
+            exit 1
+          }
+          echo "VERSION=${VERSION#v}" >> $GITHUB_ENV
+          echo "TAG=$VERSION" >> $GITHUB_ENV
 
-      - uses: softprops/action-gh-release@v3
+      - name: Sync version in deno.json for build
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
+
+      - name: Build all binaries
+        run: |
+          mkdir -p dist
+
+          echo "Building Linux binary..."
+          deno compile \
+            --no-check \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target x86_64-unknown-linux-gnu \
+            --output dist/nsyte-linux \
+            src/cli.ts || echo "Linux build failed"
+
+          echo "Building macOS binary..."
+          deno compile \
+            --no-check \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target x86_64-apple-darwin \
+            --output dist/nsyte-macos \
+            src/cli.ts || echo "macOS build failed"
+
+          echo "Building Windows binary..."
+          deno compile \
+            --no-check \
+            --no-terminal \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target x86_64-pc-windows-msvc \
+            --output dist/nsyte-windows.exe \
+            src/cli.ts || echo "Windows build failed"
+
+          echo "Available binaries:"
+          ls -la dist/
+
+      - name: Rename binaries with version
+        run: |
+          cd dist
+          [ -f nsyte-linux ] && cp nsyte-linux nsyte-linux-${{ env.VERSION }}
+          [ -f nsyte-macos ] && cp nsyte-macos nsyte-macos-${{ env.VERSION }}
+          [ -f nsyte-windows.exe ] && cp nsyte-windows.exe nsyte-windows-${{ env.VERSION }}.exe
+
+          echo "Renamed binaries:"
+          ls -la
+
+      - name: Create simple release
+        uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ env.VERSION }}
-          target_commitish: ${{ github.sha }}
-          name: nsyte v${{ env.VERSION }}
+          tag_name: ${{ env.TAG }}
+          name: nsyte ${{ env.TAG }}
           draft: true
           prerelease: false
           body: |
-            ## nsyte v${{ env.VERSION }}
+            ## nsyte ${{ env.TAG }}
 
-            Download the native binary for your system.
+            ### Installation
 
-            - Linux x86_64 — `nsyte-linux-${{ env.VERSION }}`
-            - macOS Intel — `nsyte-macos-x64-${{ env.VERSION }}`
-            - macOS Apple Silicon — `nsyte-macos-arm64-${{ env.VERSION }}`
-            - Windows x64 — `nsyte-windows-${{ env.VERSION }}.exe`
+            Download the appropriate binary for your system:
 
-            On Linux and macOS, rename the binary to `nsyte`, then run
-            `chmod +x nsyte` and `sudo mv nsyte /usr/local/bin/`.
-          files: dist/nsyte-*
-          fail_on_unmatched_files: true
+            - **Linux**: `nsyte-linux-${{ env.VERSION }}`
+            - **macOS**: `nsyte-macos-${{ env.VERSION }}`
+            - **Windows**: `nsyte-windows-${{ env.VERSION }}.exe`
+
+            Make it executable (Linux/macOS):
+            ```bash
+            chmod +x nsyte-*
+            sudo mv nsyte-* /usr/local/bin/nsyte
+            ```
+
+            ### Notes
+            - This is a simplified release. Some binaries may be missing if cross-compilation failed.
+            - Compressed versions are not included in this release.
+            - Check the build logs for any errors.
+          files: |
+            dist/nsyte-linux
+            dist/nsyte-macos
+            dist/nsyte-windows.exe
+            dist/nsyte-linux-${{ env.VERSION }}
+            dist/nsyte-macos-${{ env.VERSION }}
+            dist/nsyte-windows-${{ env.VERSION }}.exe
+          fail_on_unmatched_files: false

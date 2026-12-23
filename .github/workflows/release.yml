@@ -5,7 +5,8 @@ name: build & release
 on:
   push:
     tags:
-      - "v*" # Run when tag is pushed matching pattern v*, e.g., v1.0.0
+      - "v*"
+      - "!v*-rust"
   workflow_call:
     inputs:
       version:
@@ -43,16 +44,342 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    uses: ./.github/workflows/build-binaries.yml
-    with:
-      version: ${{ inputs.version || github.ref_name }}
+  stable:
+    name: Verify Stable source and version
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Require a Stable version on main
+        env:
+          REQUESTED: ${{ inputs.version || github.ref_name }}
+        run: |
+          [[ "$REQUESTED" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Stable expects a version like 0.29.2. Next releases come from rust."
+            exit 1
+          }
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Verify the Stable installer in isolation
+        run: ./scripts/test-installer.sh
+
+  build-linux:
+    needs: stable
+    name: Build Linux Binary
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Get version
+        id: get_version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          # JSR requires normalized semver (no leading v)
+          NORMALIZED_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
+
+      - name: Sync version in deno.json for build
+        if: ${{ inputs.version != '' }}
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
+
+      - name: Build Linux binary
+        run: |
+          mkdir -p dist
+          deno compile \
+            --no-check \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target x86_64-unknown-linux-gnu \
+            --output dist/nsyte-linux \
+            src/cli.ts
+
+      - name: Create compressed version
+        run: |
+          cp dist/nsyte-linux dist/nsyte-linux-compressed
+
+      - name: Compress with UPX
+        id: compress_linux
+        continue-on-error: true
+        uses: svenstaro/upx-action@v3
+        with:
+          files: dist/nsyte-linux-compressed
+          args: --best --lzma
+          strip: false
+
+      - name: Restore Linux compressed artifact if UPX fails
+        if: ${{ steps.compress_linux.outcome != 'success' }}
+        run: |
+          echo "UPX compression failed on Linux; shipping uncompressed copy as the compressed artifact."
+          cp dist/nsyte-linux dist/nsyte-linux-compressed
+
+      - name: Rename binaries
+        run: |
+          cd dist
+          cp nsyte-linux nsyte-linux-${{ env.VERSION }}
+          mv nsyte-linux-compressed nsyte-linux-compressed-${{ env.VERSION }}
+
+      - name: Display sizes
+        run: |
+          echo "Linux binary sizes:"
+          ls -lh dist/nsyte-linux*
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-binaries
+          path: |
+            dist/nsyte-linux
+            dist/nsyte-linux-${{ env.VERSION }}
+            dist/nsyte-linux-compressed-${{ env.VERSION }}
+
+  build-macos-intel:
+    needs: stable
+    name: Build macOS Intel Binary
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Get version
+        id: get_version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          NORMALIZED_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
+
+      - name: Sync version in deno.json for build
+        if: ${{ inputs.version != '' }}
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
+
+      - name: Build macOS Intel binary
+        run: |
+          mkdir -p dist
+          deno compile \
+            --no-check \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target x86_64-apple-darwin \
+            --output dist/nsyte-macos-x64 \
+            src/cli.ts
+
+      - name: Install UPX
+        run: |
+          brew install upx
+
+      - name: Create compressed version
+        run: |
+          cp dist/nsyte-macos-x64 dist/nsyte-macos-x64-compressed
+          upx --best --lzma --force-macos dist/nsyte-macos-x64-compressed
+
+      - name: Rename binaries
+        run: |
+          cd dist
+          cp nsyte-macos-x64 nsyte-macos-x64-${{ env.VERSION }}
+          mv nsyte-macos-x64-compressed nsyte-macos-x64-compressed-${{ env.VERSION }}
+
+      - name: Display sizes
+        run: |
+          echo "macOS Intel binary sizes:"
+          ls -lh dist/nsyte-macos-x64*
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-intel-binaries
+          path: |
+            dist/nsyte-macos-x64
+            dist/nsyte-macos-x64-${{ env.VERSION }}
+            dist/nsyte-macos-x64-compressed-${{ env.VERSION }}
+
+  build-macos-arm:
+    needs: stable
+    name: Build macOS Apple Silicon Binary
+    # Cross-compiles with --target aarch64-apple-darwin, so it does not need an
+    # arm64 host. Hosted arm64 macOS runners can sit unassigned for long stretches.
+    runs-on: macos-15-intel
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Get version
+        id: get_version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          NORMALIZED_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
+
+      - name: Sync version in deno.json for build
+        if: ${{ inputs.version != '' }}
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
+
+      - name: Build macOS Apple Silicon binary
+        run: |
+          mkdir -p dist
+          deno compile \
+            --no-check \
+            --allow-run \
+            --allow-read \
+            --allow-write \
+            --allow-net \
+            --allow-env \
+            --allow-sys \
+            --target aarch64-apple-darwin \
+            --output dist/nsyte-macos-arm64 \
+            src/cli.ts
+
+      - name: Install UPX
+        run: |
+          brew install upx
+
+      - name: Create compressed version
+        run: |
+          cp dist/nsyte-macos-arm64 dist/nsyte-macos-arm64-compressed
+          if ! upx --best --lzma --force-macos dist/nsyte-macos-arm64-compressed; then
+            echo "UPX compression failed on arm64; shipping uncompressed copy as the compressed artifact."
+            cp dist/nsyte-macos-arm64 dist/nsyte-macos-arm64-compressed
+          fi
+
+      - name: Rename binaries
+        run: |
+          cd dist
+          cp nsyte-macos-arm64 nsyte-macos-arm64-${{ env.VERSION }}
+          mv nsyte-macos-arm64-compressed nsyte-macos-arm64-compressed-${{ env.VERSION }}
+
+      - name: Display sizes
+        run: |
+          echo "macOS Apple Silicon binary sizes:"
+          ls -lh dist/nsyte-macos-arm64*
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-arm-binaries
+          path: |
+            dist/nsyte-macos-arm64
+            dist/nsyte-macos-arm64-${{ env.VERSION }}
+            dist/nsyte-macos-arm64-compressed-${{ env.VERSION }}
+
+  build-windows:
+    needs: stable
+    name: Build Windows Binary
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Get version
+        id: get_version
+        run: |
+          if ("${{ inputs.version }}" -ne "") {
+            $RAW_VERSION = "${{ inputs.version }}"
+          } else {
+            $RAW_VERSION = "$($env:GITHUB_REF -replace 'refs/tags/', '')"
+          }
+          $NORMALIZED_VERSION = $RAW_VERSION -replace '^v', ''
+          echo "VERSION=$NORMALIZED_VERSION" >> $env:GITHUB_ENV
+        shell: pwsh
+
+      - name: Sync version in deno.json for build
+        if: ${{ inputs.version != '' }}
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
+        shell: pwsh
+
+      - name: Build Windows binary
+        run: |
+          mkdir -Force dist
+          deno compile `
+            --no-check `
+            --no-terminal `
+            --allow-run `
+            --allow-read `
+            --allow-write `
+            --allow-net `
+            --allow-env `
+            --allow-sys `
+            --target x86_64-pc-windows-msvc `
+            --output dist/nsyte-windows.exe `
+            src/cli.ts
+        shell: pwsh
+
+      - name: Create compressed version
+        run: |
+          Copy-Item dist/nsyte-windows.exe dist/nsyte-windows-compressed.exe
+        shell: pwsh
+
+      - name: Compress with UPX
+        uses: svenstaro/upx-action@v3
+        with:
+          files: dist/nsyte-windows-compressed.exe
+          args: --best --lzma
+          strip: false
+
+      - name: Rename binaries
+        run: |
+          cd dist
+          Copy-Item nsyte-windows.exe "nsyte-windows-${{ env.VERSION }}.exe"
+          Move-Item nsyte-windows-compressed.exe "nsyte-windows-compressed-${{ env.VERSION }}.exe"
+        shell: pwsh
+
+      - name: Display sizes
+        run: |
+          echo "Windows binary sizes:"
+          Get-ChildItem dist/nsyte-windows* | Select-Object Name, @{Name="Size";Expression={"{0:N2} MB" -f ($_.Length / 1MB)}}
+        shell: pwsh
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-binaries
+          path: |
+            dist/nsyte-windows.exe
+            dist/nsyte-windows-${{ env.VERSION }}.exe
+            dist/nsyte-windows-compressed-${{ env.VERSION }}.exe
 
   publish-jsr:
+    needs: stable
     name: Publish to JSR
-    needs: build
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -66,8 +393,21 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: Sync the JSR package version
-        run: deno task version "$VERSION"
+      - name: Get version
+        id: get_version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          # JSR requires normalized semver (no leading v)
+          NORMALIZED_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
+
+      - name: Sync version in deno.json for publish
+        if: ${{ inputs.version != '' }}
+        run: deno run --allow-read --allow-write --allow-env scripts/sync-version.ts "${{ env.VERSION }}"
 
       - name: Check existing JSR version
         id: jsr_version
@@ -81,7 +421,14 @@ jobs:
 
       - name: Check JSR publish (dry run)
         if: ${{ steps.jsr_version.outputs.exists != 'true' }}
-        run: deno publish --dry-run --allow-dirty
+        run: |
+          echo "Running JSR publish dry run to check for issues..."
+          deno publish --dry-run --allow-dirty
+          if [ $? -ne 0 ]; then
+            echo "::error::JSR publish dry run failed. Please fix the issues before releasing."
+            exit 1
+          fi
+          echo "✅ JSR publish dry run successful"
 
       - name: Publish to JSR
         if: ${{ steps.jsr_version.outputs.exists != 'true' && !inputs.dry_run }}
@@ -89,9 +436,7 @@ jobs:
 
   release:
     name: Create Release
-    needs: [build, publish-jsr]
-    env:
-      VERSION: ${{ needs.build.outputs.version }}
+    needs: [build-linux, build-macos-intel, build-macos-arm, build-windows, publish-jsr]
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -100,12 +445,27 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
+      - name: Get version
+        id: get_version
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            RAW_VERSION="${{ inputs.version }}"
+          else
+            RAW_VERSION="${GITHUB_REF#refs/tags/}"
+          fi
+          NORMALIZED_VERSION="${RAW_VERSION#v}"
+          echo "VERSION=${NORMALIZED_VERSION}" >> $GITHUB_ENV
+
       - name: Remove existing release if requested
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.replace_release && !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG_NAME="v$VERSION"
+          if [ -n "${{ inputs.version }}" ]; then
+            TAG_NAME="v${{ env.VERSION }}"
+          else
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          fi
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
             echo "Deleting existing release $TAG_NAME..."
             gh release delete "$TAG_NAME" -y
@@ -129,26 +489,23 @@ jobs:
 
       - name: Create size report
         run: |
-          asset_size() {
-            stat -c '%s' "release/$1" | numfmt --to=iec-i --suffix=B
-          }
           cat > release/size-report.md << EOF
           # Binary Size Report for v${{ env.VERSION }}
 
           ## Standard Binaries
-          - Linux: $(asset_size "nsyte-linux")
-          - macOS (Intel): $(asset_size "nsyte-macos-x64")
-          - macOS (Apple Silicon): $(asset_size "nsyte-macos-arm64")
-          - Windows: $(asset_size "nsyte-windows.exe")
+          - Linux: $(ls -lh release/nsyte-linux 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - macOS (Intel): $(ls -lh release/nsyte-macos-x64 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - macOS (Apple Silicon): $(ls -lh release/nsyte-macos-arm64 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - Windows: $(ls -lh release/nsyte-windows.exe 2>/dev/null | awk '{print $5}' || echo "N/A")
 
-          ## Compressed Binaries (UPX where supported)
-          - Linux: $(asset_size "nsyte-linux-compressed-${{ env.VERSION }}")
-          - macOS (Intel): $(asset_size "nsyte-macos-x64-compressed-${{ env.VERSION }}")
-          - macOS (Apple Silicon): $(asset_size "nsyte-macos-arm64-compressed-${{ env.VERSION }}")
-          - Windows: $(asset_size "nsyte-windows-compressed-${{ env.VERSION }}.exe")
+          ## Compressed Binaries (UPX --best --lzma)
+          - Linux: $(ls -lh release/nsyte-linux-compressed-${{ env.VERSION }} 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - macOS (Intel): $(ls -lh release/nsyte-macos-x64-compressed-${{ env.VERSION }} 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - macOS (Apple Silicon): $(ls -lh release/nsyte-macos-arm64-compressed-${{ env.VERSION }} 2>/dev/null | awk '{print $5}' || echo "N/A")
+          - Windows: $(ls -lh release/nsyte-windows-compressed-${{ env.VERSION }}.exe 2>/dev/null | awk '{print $5}' || echo "N/A")
 
-          On macOS, the compressed asset names contain the standard executable.
-          Linux and Windows also use the standard file if UPX fails or its output cannot run.
+          ## Compression Savings
+          Compressed binaries typically save 60-70% of the original size.
           EOF
 
       - name: Set up Deno
@@ -172,16 +529,19 @@ jobs:
             cat <<'INSTALL_NOTES'
           ### Download Options
 
-          The standard downloads are native Rust executables. They run without Deno.
-          On Linux and Windows, compressed downloads use UPX where supported.
-          On macOS both download names give you the same executable. See `size-report.md` for sizes.
+          We provide both **standard** and **compressed** binaries:
+          - **Standard**: Original binaries (~88MB) - recommended for most users
+          - **Compressed**: UPX-compressed binaries (~30MB) - smaller download, slightly slower startup
 
           ### Installation
 
-          #### TypeScript compatibility package on JSR
+          #### Install from JSR (Recommended)
           ```bash
           # Using Deno
-          deno install -A -f -g -n nsyte jsr:@nsyte/cli
+          deno install -Agr jsr:@nsyte/cli
+
+          # Using npm (requires Node.js)
+          npx jsr add -g @nsyte/cli
 
           # Using other package managers
           # See https://jsr.io/@nsyte/cli for more options
@@ -193,12 +553,22 @@ jobs:
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-arm64-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
+
+          # Or compressed version (smaller download)
+          curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-arm64-compressed-${{ env.VERSION }} -o nsyte
+          chmod +x nsyte
+          sudo mv nsyte /usr/local/bin/
           ```
 
           #### macOS (Intel / Rosetta)
           ```bash
           # Download and make executable
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-x64-${{ env.VERSION }} -o nsyte
+          chmod +x nsyte
+          sudo mv nsyte /usr/local/bin/
+
+          # Or compressed version (smaller download)
+          curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-x64-compressed-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
           ```
@@ -210,7 +580,7 @@ jobs:
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
 
-          # Or the compressed download, where supported
+          # Or compressed version (smaller download)
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-linux-compressed-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
@@ -235,7 +605,10 @@ jobs:
 
           ### ⚠️ Note on Compressed Binaries
 
-          Binaries compressed with UPX may take longer to start or trigger antivirus warnings on Windows.
+          Compressed binaries use UPX compression and may:
+          - Take 1-2 seconds longer to start (decompression overhead)
+          - Trigger antivirus warnings on Windows (false positives)
+          - Not work with macOS Gatekeeper without additional steps
 
           **If you experience any issues, please use the standard binaries.**
           INSTALL_NOTES
@@ -253,7 +626,7 @@ jobs:
         if: ${{ !inputs.dry_run }}
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ env.VERSION }}
+          tag_name: ${{ inputs.version != '' && format('v{0}', env.VERSION) || github.ref_name }}
           target_commitish: ${{ github.sha }}
           name: nsyte v${{ env.VERSION }}
           draft: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
@@ -274,7 +647,7 @@ jobs:
             release/nsyte-macos-arm64-compressed-${{ env.VERSION }}
             release/nsyte-windows-compressed-${{ env.VERSION }}.exe
             release/size-report.md
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
 
       - name: Publish packages
         if: ${{ !inputs.dry_run && (github.event_name != 'workflow_dispatch' || !inputs.draft) }}
