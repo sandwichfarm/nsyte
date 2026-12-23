@@ -114,7 +114,13 @@ jobs:
         with:
           name: next-site
           path: dist/rust
+      - name: Confirm the current branch tip and all public downloads again on retries
+        id: verify
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./scripts/release.sh --verify
       - name: Upload the checked preview without touching the root site
+        if: steps.verify.outputs.deploy == 'true'
         env:
           BUNNY_STORAGE_PASSWORD: ${{ secrets.BUNNY_STORAGE_PASSWORD }}
           BUNNY_ACCESS_KEY: ${{ secrets.BUNNY_ACCESS_KEY }}

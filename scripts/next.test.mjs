@@ -113,7 +113,7 @@ esac
     tagName: next.tag,
     isDraft: false,
     isPrerelease: true,
-    assets: [...next.files, "SHA256SUMS"].map((name) => ({ name, size: 32 })),
+    assets: [...next.files, "SHA256SUMS"].map((name) => ({ name, size: 32, state: "uploaded" })),
   };
   write("published.json", JSON.stringify(published));
   const run = (script, args = [], overrides = {}, success = true) => {
@@ -193,6 +193,25 @@ test("reruns never replace a tag or promote a broken prerelease", (t) => {
   ) {
     write("published.json", JSON.stringify({ ...published, ...change }));
     assert.equal(publish({}, false).outputs, "");
+  }
+});
+
+test("a deploy-only retry rechecks the live tip and assets without writing a release", (t) => {
+  const { run, published, write } = fixture(t);
+  const verify = (context, success) => run("release", ["--verify"], context, success);
+  write(`artifacts/${next.files[0]}`, ""); // Deployment has no local binaries.
+  const { calls, outputs } = verify();
+  assert.match(calls, /release view v1\.2\.3-rust/);
+  assert.doesNotMatch(calls, /release create/);
+  assert.equal(outputs, "deploy=true\n");
+  assert.equal(verify({ REMOTE_HEAD: "newer" }).outputs, "");
+  assert.equal(verify({ LATEST: "v1.2.4" }).outputs, "");
+  assert.equal(verify({ GITHUB_EVENT_NAME: "pull_request" }, false).calls, "");
+  for (const change of [{ size: 0 }, { state: "starter" }]) {
+    const assets = [...published.assets];
+    assets[0] = { ...assets[0], ...change };
+    write("published.json", JSON.stringify({ ...published, assets }));
+    assert.equal(verify({}, false).outputs, "");
   }
 });
 

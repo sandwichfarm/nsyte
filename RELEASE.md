@@ -40,7 +40,8 @@ binaries.
    [GitHub prerelease](https://cli.github.com/manual/gh_release_create) at the tested commit with
    `--prerelease --latest=false`. No JSR publish, package dispatch, standard tag or Stable badge
    update is part of this job. An existing tag is never moved.
-5. The deployment job runs only after checking the public prerelease and all nine assets. It uploads
+5. Before each upload, including a deployment retry, the read-only verification step checks the
+   current branch tip, Stable tag and public prerelease with all nine assets again. The job uploads
    the tested site artifact under `nsyte/rust/` on Bunny and purges only
    [the preview prefix](https://bunny.net/docs/cdn/purge-cache). It uses the repository's
    `BUNNY_STORAGE_PASSWORD` and `BUNNY_ACCESS_KEY`. The Stable site and nsite mirrors link to the

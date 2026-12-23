@@ -7,12 +7,16 @@ tag="v$version"
 stable="${tag%-rust}"
 repo=sandwichfarm/nsyte
 
-if [[ "$#" != 1 || ( "$1" != --check && "$1" != --publish ) ]]; then
-  echo "Usage: scripts/release.sh --check | --publish (rust CI only)" >&2
+if [[ "$#" != 1 || ( "$1" != --check && "$1" != --publish && "$1" != --verify ) ]]; then
+  echo "Usage: scripts/release.sh --check | --publish | --verify" >&2
   exit 1
 fi
 
-node scripts/next.mjs checksums
+# The read-only deploy job has only the site artifact. Recheck the live release
+# there, since a deploy-only retry can reuse a previous publish job's outputs.
+if [[ "$1" != --verify ]]; then
+  node scripts/next.mjs checksums
+fi
 files=$(node scripts/next.mjs files)
 assets=(artifacts/SHA256SUMS)
 while IFS= read -r file; do
@@ -38,16 +42,18 @@ if [[ "$current" != "$GITHUB_SHA" || "$latest" != "$stable" ]]; then
   exit 0
 fi
 
-# GitHub squash-merges the sync PRs. Verify the tracked main commit and source,
-# since the original Stable commit need not occur in rust's own history.
-./scripts/check-next-base.sh
-git merge-base --is-ancestor "refs/tags/$stable" "$(cat .github/next-base)"
-if git show-ref --verify --quiet "refs/tags/$tag"; then
-  echo "$tag already exists. Keeping its original binaries."
-else
-  gh release create "$tag" "${assets[@]}" --repo "$repo" \
-    --target "$GITHUB_SHA" --prerelease --latest=false \
-    --title "nsyte Next $tag" --notes-file .github/next-release.md
+if [[ "$1" == --publish ]]; then
+  # GitHub squash-merges the sync PRs. The original Stable commit need not
+  # occur in rust's own history, so check the recorded main snapshot.
+  ./scripts/check-next-base.sh
+  git merge-base --is-ancestor "refs/tags/$stable" "$(cat .github/next-base)"
+  if git show-ref --verify --quiet "refs/tags/$tag"; then
+    echo "$tag already exists. Keeping its original binaries."
+  else
+    gh release create "$tag" "${assets[@]}" --repo "$repo" \
+      --target "$GITHUB_SHA" --prerelease --latest=false \
+      --title "nsyte Next $tag" --notes-file .github/next-release.md
+  fi
 fi
 
 # Do not link the website to a missing, incomplete, draft or Stable release.
@@ -56,8 +62,8 @@ jq -e --arg tag "$tag" \
   '.tagName == $tag and .isDraft == false and .isPrerelease == true' <<< "$release" >/dev/null
 for asset in "${assets[@]}"; do
   jq -e --arg name "${asset##*/}" \
-    'any(.assets[]; .name == $name and .size > 0)' <<< "$release" >/dev/null || {
-      echo "Missing or empty $asset in $tag" >&2
+    'any(.assets[]; .name == $name and .state == "uploaded" and .size > 0)' <<< "$release" >/dev/null || {
+      echo "Missing, incomplete or empty $asset in $tag" >&2
       exit 1
     }
 done
