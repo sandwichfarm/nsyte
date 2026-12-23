@@ -1,3 +1,4 @@
+import { posix } from "node:path";
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
@@ -6,6 +7,23 @@ export default defineConfig({
   base: "/docs/",
   outDir: "../dist/docs",
   cleanUrls: true,
+  markdown: {
+    config(md) {
+      // The site also serves each page as <page>/index.html. Resolve Markdown
+      // links from the source file so both URL forms reach the same document.
+      const renderLink = md.renderer.rules.link_open!;
+      md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+        const token = tokens[index];
+        const href = token.attrGet("href");
+        if (
+          env.relativePath && href && !href.startsWith("/") && /^[^:#?]+\.md([?#]|$)/.test(href)
+        ) {
+          token.attrSet("href", posix.resolve("/", posix.dirname(env.relativePath), href));
+        }
+        return renderLink(tokens, index, options, env, self);
+      };
+    },
+  },
   srcExclude: [
     "README.md",
     "JSR_SETUP.md",
@@ -14,7 +32,7 @@ export default defineConfig({
     "javascripts/**",
   ],
   head: [
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/assets/favicon.svg" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/docs/assets/favicon.svg" }],
     ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],
     ["link", { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" }],
     [

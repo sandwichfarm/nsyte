@@ -59,7 +59,7 @@ The validate command checks your configuration against the official JSON schema,
 - **URLs**: Relay and server URLs are properly formatted
 - **Event Kinds**: App handler kinds are valid integers (0-65535)
 - **File Paths**: Fallback paths are valid
-- **Email Addresses**: Profile email fields are valid (if present)
+- **Identity**: A `bunkerPubkey` must be a 64-character hexadecimal string
 
 ### Value Constraints
 
@@ -87,7 +87,6 @@ You can add this to your configuration file for editor support:
 ```json
 {
   "$schema": "https://nsyte.run/schemas/config.schema.json",
-  "bunkerPubkey": "abc123...",
   "relays": ["wss://relay1", "wss://relay2"],
   "servers": ["https://server1", "https://server2"]
 }
@@ -98,7 +97,6 @@ You can add this to your configuration file for editor support:
 ```json
 {
   "$schema": "https://nsyte.run/schemas/config.schema.json",
-  "bunkerPubkey": "9c08bc96a5c8b1c9b8e2f1a3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4",
   "relays": [
     "wss://relay.damus.io",
     "wss://relay.primal.net",
@@ -120,6 +118,7 @@ You can add this to your configuration file for editor support:
   "fallback": "/index.html",
   "publishAppHandler": true,
   "appHandler": {
+    "id": "my-viewer",
     "kinds": [1, 30023, 30311],
     "name": "My Event Viewer",
     "description": "Views notes and articles"
@@ -148,10 +147,11 @@ Error: "appHandler.kinds[0]" must be between 0 and 65535
 ### Missing Required Field
 
 ```
-Error: "bunkerPubkey" is required when using bunker authentication
+/: must have required property 'relays'
 ```
 
-**Fix**: Add the required field or use a different authentication method
+Add the missing list. Every configuration requires `relays` and `servers`. When publishing an app
+handler on a root site, include `appHandler.id` as well.
 
 ### Invalid Type
 

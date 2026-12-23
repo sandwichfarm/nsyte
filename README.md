@@ -2,7 +2,7 @@
 
 ![nsyte screen demo](./static/nsyte-readme-header.png)
 
-## **nsyte is command-line tool for publishing _nsites_: a decentralized, censorship-resistant website hosting protocol. [Learn more](https://nsite.run/#what)**
+## **nsyte is a Rust CLI for publishing static websites on Nostr and Blossom. [Learn about nsites](https://nsite.run/#what)**
 
 [![Build](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml)
 [![Doc Drift Gate](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml)
@@ -49,7 +49,7 @@
 > nsyte is a fork of [nsite-cli](https://github.com/flox1an/nsite-cli) by florian
 > [github](https://github.com/flox1an)
 > [npub](https://njump.me/npub1klr0dy2ul2dx9llk58czvpx73rprcmrvd5dc7ck8esg8f8es06qs427gxc). nsyte
-> has been ported to deno and rewritten in the process.
+> was first rewritten in TypeScript for Deno. The standalone CLI now runs natively in Rust.
 
 ## Quick Start
 
@@ -57,10 +57,11 @@
 # Install script
 curl -fsSL https://nsyte.run/get/install.sh | bash
 
-# Initialize project (interactive setup)
+# Run these from your site project after building it into ./dist
 nsyte init
 
-# Deploy website
+# Preview the manifest, then deploy
+nsyte deploy ./dist --dry-run
 nsyte deploy ./dist
 ```
 
@@ -78,24 +79,30 @@ nsyte deploy ./dist
 
 ## Installation
 
-### Alternative Installation Methods
+The install script and [GitHub releases](https://github.com/sandwichfarm/nsyte/releases) provide a
+native `nsyte` executable. It runs without a Rust toolchain or Deno. See the
+[installation guide](docs/installation.md) for Homebrew, Scoop, AUR, Nix and manual downloads.
 
-**Using Deno**
+### Build from source
+
+From a checkout with [Rust and Cargo](https://rustup.rs/) installed, run
+
+```bash
+cargo build --locked --release
+./target/release/nsyte --version
+```
+
+On Windows the executable is `target\release\nsyte.exe`. To put the native CLI on your Cargo path,
+run `cargo install --locked --path .` from the repository root.
+
+### Using Deno
+
+The [JSR package](https://jsr.io/@nsyte/cli) continues to run the TypeScript CLI and requires Deno
+2.x. Both installations use the command name `nsyte` and the project file `.nsite/config.json`. If
+you install both, your shell uses the first one on `PATH`.
 
 ```bash
 deno install -A -f -g -n nsyte jsr:@nsyte/cli
-```
-
-**Pre-built Binaries:** Download from [Releases](https://github.com/sandwichfarm/nsyte/releases)
-
-**Build Yourself:**
-
-```bash
-# Current platform
-deno task compile
-
-# All platforms
-deno task compile:all
 ```
 
 ## AI Agent Skill
@@ -129,7 +136,7 @@ with the CLI.
 | `nsyte get <remote-path>`  | Download one file from a site                                         |
 | `nsyte put <local> <path>` | Upload one file and update an existing manifest                       |
 | `nsyte browse`             | Interactive TUI browser for files                                     |
-| `nsyte download <dir>`     | Download a site to a directory                                        |
+| `nsyte download -o <dir>`  | Download a site to a directory                                        |
 | `nsyte snapshot`           | Create an immutable snapshot event for the current root or named site |
 | `nsyte run`                | Run resolver server for nsites                                        |
 | `nsyte serve`              | Serve local nsite files from the current directory                    |
@@ -275,9 +282,9 @@ nsyte serve
 nsyte run
 ```
 
-The `serve` command builds and serves your local nsite files, while `run` starts a resolver server
-that can serve nsites locally (e.g., `npub123.localhost` for root sites,
-`{base36pubkey}{dtag}.localhost` for named sites).
+The `serve` command previews local files. The `run` command starts a resolver server that can serve
+nsites locally (e.g., `npub123.localhost` for root sites, `{base36pubkey}{dtag}.localhost` for named
+sites).
 
 ## Authentication Methods
 
@@ -309,7 +316,7 @@ nsyte bunker connect --pubkey <pubkey> --relay <relay> --secret <secret>
 # List bunkers
 nsyte bunker list
 
-# Migrate/rebuild bunker index (macOS)
+# Rebuild the bunker index using the current project's bunkerPubkey
 nsyte bunker migrate
 ```
 
@@ -332,70 +339,28 @@ nsyte bunker migrate <pubkey1> <pubkey2>
 
 ## Security
 
-**Private Keys**: Never exposed to servers, stored in project configuration.
+Keep private keys out of `.nsite/config.json`. A configured bunker uses a public key reference
+(`bunkerPubkey`) in the project file. For local key signing, use `--prompt-sec`.
 
-**Secure Credential Storage**:
+**Bunker credentials**
 
-nsyte uses a multi-tier security approach for storing sensitive bunker connection data:
+The native CLI stores saved NIP-46 connections in the macOS Keychain, Windows Credential Manager or
+Linux Secret Service. On Linux, desktop integration needs a running keyring, a D-Bus session and
+`secret-tool`. When the system keychain is unavailable, nsyte can use an encrypted `secrets.enc`
+file. The file also holds the index for keychain-backed connections.
 
-- **Tier 1 (Best)**: Native OS keychain services:
-  - macOS: Keychain Services via `security` command
-  - Windows: Credential Manager via `cmdkey`/PowerShell
-  - Linux: Secret Service API via `libsecret`/`secret-tool`
-- **Tier 2 (Good)**: AES-256-GCM encrypted file storage when native keychain unavailable
-- **Tier 3 (Fallback)**: Plain JSON storage with security warnings
+| Platform | Credential directory                          |
+| -------- | --------------------------------------------- |
+| Linux    | `$XDG_CONFIG_HOME/nsite` or `~/.config/nsite` |
+| macOS    | `~/Library/Application Support/nsyte`         |
+| Windows  | `%APPDATA%\nsite`                             |
 
-**Linux-Specific Information**:
+If nsyte finds a legacy `secrets.json`, it tries to migrate the entries. The native CLI retains that
+file when migration is incomplete and never creates new plaintext credentials there. Keep the
+directory private and check `nsyte bunker list` after switching installations.
 
-On Linux systems, nsyte will automatically use the most secure available option:
-
-1. **With libsecret installed** (recommended):
-   - Install: `sudo apt-get install libsecret-tools` (Ubuntu/Debian)
-   - Install: `sudo dnf install libsecret` (Fedora)
-   - Install: `sudo pacman -S libsecret` (Arch)
-   - Requires a running keyring service (GNOME Keyring, KDE Wallet, etc.)
-   - Credentials stored securely in system keyring
-
-2. **Without libsecret** (automatic fallback):
-   - Uses AES-256-GCM encrypted file storage
-   - Encryption key derived from system attributes
-   - Credentials stored in `~/.config/nsyte/secrets.enc`
-   - No external dependencies required
-
-3. **Troubleshooting Linux keystore**:
-   - Run `deno run -A scripts/debug-linux-keystore.ts` to diagnose issues
-   - Common issues:
-     - Missing `secret-tool`: Install libsecret-tools package
-     - No D-Bus session: Ensure running in desktop environment
-     - Keyring not running: Start GNOME Keyring or KDE Wallet
-
-**Storage Locations**:
-
-- Secure storage: Platform-specific keychain or encrypted files
-- Config directories:
-  - Linux: `~/.config/nsyte` (or `$XDG_CONFIG_HOME/nsyte`)
-  - macOS: `~/Library/Application Support/nsyte`
-  - Windows: `%APPDATA%\nsyte`
-
-**Bunker Connections**:
-
-- Uses NIP-46 protocol for remote signing
-- Connection secrets automatically encrypted and stored securely
-- Legacy plain-text storage automatically migrated to secure storage
-
-**nbunksec Strings**:
-
-- Contain sensitive key material
-- Automatically stored in most secure available backend
-- Must be stored securely in CI/CD environments
-- Should be rotated periodically
-
-**Security Features**:
-
-- Automatic migration from legacy plain-text storage
-- Platform-specific encryption key derivation
-- Graceful fallback when secure storage unavailable
-- Comprehensive error handling and logging
+See [platform storage](docs/guides/security-platforms.md) and
+[credential troubleshooting](docs/guides/security-troubleshooting.md) for details.
 
 ## CI/CD Integration
 
@@ -412,7 +377,7 @@ nsyte ci
 
 # Add the nbunksec to your CI/CD secrets (e.g., NBUNK_SECRET)
 # Then use in your pipeline:
-nsyte deploy ./dist --sec ${NBUNK_SECRET}
+nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 ```
 
 **Security Best Practices:**
@@ -424,25 +389,41 @@ nsyte deploy ./dist --sec ${NBUNK_SECRET}
 
 ### GitHub Actions Example
 
+This example uses the standalone Linux binary on an x86-64 runner and the relays and servers from
+`.nsite/config.json`. Replace the build comment with the steps for your site.
+
 ```yaml
+on:
+  push:
+    branches: [main]
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v3
-      - uses: denoland/setup-deno@v1
-      - run: nsyte deploy ./dist --sec ${{ secrets.NBUNK_SECRET }}
+      - uses: actions/checkout@v7
+      # Build the site into ./dist here.
+      - name: Install nsyte
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/nsyte" https://github.com/sandwichfarm/nsyte/releases/latest/download/nsyte-linux
+          chmod +x "$RUNNER_TEMP/nsyte"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Deploy
+        env:
+          NBUNK_SECRET: ${{ secrets.NBUNK_SECRET }}
+        run: nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 ```
 
 ## Configuration
 
 Configuration is stored in `.nsite/config.json`. A complete
 [JSON Schema](src/schemas/config.schema.json) is available for validation and editor support.
+Replace the sample relays and servers with your own endpoints. Use `nsyte bunker use` to link a
+saved signing connection.
 
 ```json
 {
   "$schema": "https://nsyte.run/schemas/config.schema.json",
-  "bunkerPubkey": "abc123...",
   "fallback": "/index.html",
   "publishProfile": false,
   "publishServerList": true,
@@ -452,6 +433,7 @@ Configuration is stored in `.nsite/config.json`. A complete
   "servers": ["https://server1", "https://server2"],
   "profile": { "name": "My Site", "about": "Description" },
   "appHandler": {
+    "id": "my-viewer",
     "kinds": [1, 30023],
     "name": "My Event Viewer",
     "description": "Views notes and articles"
@@ -519,6 +501,7 @@ announcements, allowing your nsite to be discovered as a viewer for specific Nos
 **Configuration:**
 
 - `publishAppHandler`: Enable app handler announcements
+- `appHandler.id` identifies the handler and is required when publishing one for a root site
 - `appHandler.kinds`: Array of event kind numbers this nsite can display
 - `appHandler.name`: Optional display name for your handler
 - `appHandler.description`: Optional description
@@ -552,7 +535,7 @@ nsyte bunker connect --pubkey <pubkey> --relay <relay> --secret <secret>
 nsyte bunker list
 
 # Import an nbunksec string
-nsyte bunker import nbunk1q...
+nsyte bunker import
 
 # Export bunker as nbunksec
 nsyte bunker export <pubkey>
@@ -563,7 +546,7 @@ nsyte bunker use <pubkey>
 # Remove a bunker
 nsyte bunker remove <pubkey>
 
-# Migrate/rebuild bunker index (macOS)
+# Rebuild the bunker index using the current project's bunkerPubkey
 nsyte bunker migrate
 ```
 
@@ -575,7 +558,7 @@ nsyte bunker migrate
 --verbose          Show detailed progress
 --concurrency <n>  Number of parallel uploads (default: 4)
 --fallback <file>  HTML file to use as 404.html
---sec <string>        Secret for authentication (nsec, nbunksec, bunker URL, or hex)
+--sec <string>     Secret for authentication (nsec, nbunksec, bunker URL, or hex)
 ```
 
 ### Deep Linking in SPAs
@@ -592,10 +575,13 @@ nsyte deploy ./dist --fallback=/index.html
 
 If credentials aren't persisting on Linux:
 
-1. **Check keystore availability**:
+1. **Check keystore availability**
    ```bash
-   deno run -A scripts/debug-linux-keystore.ts
+   nsyte bunker list
+   command -v secret-tool
    ```
+   From a source checkout with Deno 2.x, `deno run -A scripts/debug-linux-keystore.ts` also tests
+   storing, retrieving and deleting a test credential.
 
 2. **Install libsecret** (recommended):
    ```bash
@@ -611,7 +597,7 @@ If credentials aren't persisting on Linux:
 
 3. **Using encrypted file storage**:
    - If libsecret isn't available, nsyte automatically uses encrypted files
-   - Check `~/.config/nsyte/secrets.enc` exists after storing credentials
+   - Check `~/.config/nsite/secrets.enc` exists after storing credentials
    - Ensure consistent hostname and username (used for encryption key)
 
 4. **Force encrypted storage** (for testing):
@@ -634,38 +620,34 @@ If credentials aren't persisting on Linux:
 
 ## Development
 
-### Prerequisites
+### Native CLI
 
-- Deno 2^
-
-### Tasks
+Use stable Rust (edition 2024) with your platform's C toolchain and linker. Cargo reads the pinned
+dependencies in `Cargo.lock`, including `rustic-applesauce` for Nostr relay connections.
 
 ```bash
-# Run development version
-deno task dev
+cargo run --locked -- --help
+cargo test --locked
+cargo fmt --check
+cargo clippy --locked --all-targets
+```
 
-# Run tests
-deno task test
+### Deno and documentation
 
-# Build binaries
-deno task compile:all
+Deno 2.x runs the TypeScript CLI in `src/`, the compatibility tests and the repository's task
+shortcuts. The VitePress site build uses Node.js and pnpm with `docs/pnpm-lock.yaml`.
 
-# Build website (includes docs)
+```bash
+deno task dev:deno --help
+deno task test:deno
+deno task check-doc-drift
+deno task docs:dev
+deno task docs:build
 deno task site:build
 ```
 
-### Building Documentation
-
-The website build includes VitePress documentation. On first run, the docs scripts install the Node
-dependencies declared in `package-lock.json`.
-
-```bash
-# Serve docs locally for development
-deno task docs:dev
-
-# Build docs only
-deno task docs:build
-```
+See [Contributing](CONTRIBUTING.md) for testing both implementations and
+[Release Process](RELEASE.md) for versioning and packaging.
 
 ## Resources
 

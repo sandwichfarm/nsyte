@@ -18,13 +18,17 @@ nsyte config [options]
 
 - `-p, --path <path>` — Path to config file (default: `.nsite/config.json`)
 
+Press **Enter** on a list to expand its entries. Select **+** to add another one.
+
+![The config editor showing two relays and the Add new item row](../../assets/rust/config.png)
+
 ## Keyboard Shortcuts
 
 ### Navigation
 
 - **↑ / ↓** — Move between fields
-- **Enter** — Edit a value, expand/collapse an object or array, or add a new item
-  (when the `[+]` row is selected)
+- **Enter** — Edit a value, expand/collapse an object or array, or add a new item (when the `+` row
+  is selected)
 
 ### Editing
 

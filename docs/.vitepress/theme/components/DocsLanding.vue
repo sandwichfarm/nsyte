@@ -4,7 +4,7 @@ import { withBase } from "vitepress";
 const sections = [
   {
     title: "Installation",
-    text: "Install nsyte from the shell script, JSR, or a platform binary.",
+    text: "Install the native CLI, build with Cargo, or use Deno and JSR.",
     href: "/installation",
   },
   {

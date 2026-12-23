@@ -9,26 +9,20 @@ This guide covers nsyte's secure credential storage system and deployment securi
 
 ## Credential Storage Security
 
-nsyte uses a multi-tier security approach for storing sensitive bunker connection data:
+The native CLI stores saved connections separately from the project. The project config contains a
+public `bunkerPubkey` reference. Keep private keys, `nbunksec` strings and full bunker URLs out of
+`.nsite/config.json`.
 
 ### Storage Tiers
 
-**Tier 1 (Best): Native OS Keychain**
-
-- **macOS**: Keychain Services with hardware-backed encryption
-- **Windows**: Credential Manager with DPAPI protection
-- **Linux**: Secret Service API (libsecret) with desktop keyring
-
-**Tier 2 (Good): Encrypted File Storage**
-
-- AES-256-GCM encryption when native keychain unavailable
-- PBKDF2 key derivation from system attributes
-- Platform-specific storage locations
-
-**Tier 3 (Fallback): Legacy Plain Text**
-
-- Emergency fallback with security warnings
-- Automatic migration to secure storage when available
+- **System keychain.** The native CLI uses macOS Keychain, Windows Credential Manager or Linux
+  Secret Service when available. It keeps an index in `secrets.enc` for listing connections.
+- **Encrypted file.** On machines without a supported keychain, nsyte can store connections in
+  `secrets.enc`. The file uses AES-256-GCM and a key derived from system attributes. Use
+  `nsyte bunker connect --force-encrypted-storage` to choose it explicitly.
+- **Legacy files.** The native CLI imports existing `secrets.json` files. It reports an error if it
+  cannot save a credential securely. The TypeScript CLI on JSR can fall back to plaintext storage
+  with a warning if encrypted storage cannot initialize.
 
 ### Storage Locations
 
@@ -41,19 +35,19 @@ nsyte uses a multi-tier security approach for storing sensitive bunker connectio
 - Windows: `%APPDATA%\nsite`
 
 ::: info Linux/Windows directory name
+
 The Linux and Windows config directories are named `nsite`, not `nsyte`, for historical
 compatibility with the pre-rename storage layout. macOS uses `nsyte`. See
 [Platform-Specific Security](./security-platforms.md) for details.
+
 :::
 
 ### Automatic Migration
 
-Legacy plain-text storage is automatically migrated to secure storage:
-
-- Reads existing `secrets.json` file
-- Stores secrets using most secure available backend
-- Removes legacy file after successful migration
-- Process logged for audit purposes
+When the native CLI opens the credential store, it checks for a legacy `secrets.json` file. It
+removes the old file only after all entries have migrated successfully. If the file contains invalid
+data or a credential conflicts with one already stored, the native CLI preserves the file. See
+[migration troubleshooting](./security-troubleshooting.md#_5-migration-issues).
 
 ## Key Management
 
@@ -71,15 +65,15 @@ Your bunker key is your primary authentication method. Keep it secure:
 **Example secure usage:**
 
 ```bash
-# Local storage (automatically secure)
-nsyte bunker connect bunker://...
+# Connect interactively
+nsyte bunker connect
 
 # Generate CI/CD credentials
 nsyte ci
 # This creates a dedicated nbunksec for CI/CD use
 
 # Use in CI/CD with secrets
-nsyte deploy ./dist --sec ${{ secrets.NBUNK_SECRET }}
+nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 ```
 
 ### Key Rotation
@@ -118,21 +112,16 @@ nsyte deploy ./dist \
    - Rotate secrets regularly
    - Limit secret access to necessary workflows
 
-2. **Secure Workflow Example**
+2. **Deploy step**
+
+After installing nsyte and building the site, limit the secret to the deploy step. The
+[CI/CD guide](./ci-cd.md) includes a complete GitHub Actions example.
 
 ```yaml
-name: Deploy
-on:
-  push:
-    branches: [main]
-
-jobs:
-  deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Deploy
-        run: nsyte deploy ./dist --sec ${{ secrets.NBUNK_SECRET }}
+- name: Deploy
+  env:
+    NBUNK_SECRET: ${{ secrets.NBUNK_SECRET }}
+  run: nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 ```
 
 The `--sec` flag accepts an `nbunksec`, an `nsec`, a `bunker://` URL, or a 64-character hex secret.
@@ -208,30 +197,24 @@ this returns without error:
 nsyte bunker list
 ```
 
-If you have a checkout of the nsyte source repository, you can also run the end-to-end
-secrets-management test, which exercises keychain, encrypted storage, and storage/retrieval:
+From a source checkout, use the Rust tests to exercise the credential backends with fixtures.
 
 ```bash
-# From the nsyte repo root
-deno run --allow-read --allow-write --allow-env --allow-run tests/test-secrets.ts
+cargo test --locked --lib bunker::
 ```
 
-This script reports:
+The optional Deno diagnostic exercises the TypeScript implementation. It writes, reads and removes a
+test credential, so run it in a disposable test account.
 
-- Whether a native keychain provider is available on this platform
-- Whether encrypted storage initializes successfully
-- That a test secret can be stored, retrieved, and deleted
+```bash
+deno run --allow-read --allow-write --allow-env --allow-run --allow-sys tests/test-secrets.ts
+```
 
 ### Verify Bunker Storage
 
-```bash
-# List stored bunkers
-nsyte bunker list
-
-# Test bunker export/import
-nsyte bunker export <pubkey>
-nsyte bunker import <nbunksec>
-```
+Run `nsyte bunker list` in a new terminal under the same OS user account. Check that the expected
+public key is present. Avoid using `nsyte bunker export` as a diagnostic because it outputs the full
+credential.
 
 ## Getting Help
 

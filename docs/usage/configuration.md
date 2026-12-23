@@ -15,15 +15,15 @@ when you run `nsyte init` and can be modified manually or through the CLI.
 
 ## Basic Configuration
 
-Here's a basic configuration file with all available options:
+This example configures a root site and publishes its profile, relay and server lists, and app
+handler.
 
 ```json
 {
   "$schema": "https://nsyte.run/schemas/config.schema.json",
-  "bunkerPubkey": "abc123...",
   "relays": ["wss://relay.damus.io", "wss://nos.lol"],
   "servers": ["https://blossom.server"],
-  "id": "blog",
+  "id": null,
   "title": "My Blog",
   "description": "A blog about decentralized applications",
   "source": "https://github.com/me/my-blog",
@@ -62,32 +62,30 @@ Here's a basic configuration file with all available options:
 }
 ```
 
-Only `relays` and `servers` are required. Every other field is optional. Profile,
-relay list, and server list publishing is restricted to **root sites** (see below).
+Only `relays` and `servers` are required. Every other field is optional. Profile, relay list, and
+server list publishing is restricted to **root sites** (see below).
 
 ## Configuration Options
 
 ### Schema
 
-- `$schema`: URL of the JSON schema for this file
-  (`https://nsyte.run/schemas/config.schema.json`). Optional; enables editor
-  autocompletion and validation.
+- `$schema`: URL of the JSON schema for this file (`https://nsyte.run/schemas/config.schema.json`).
+  Optional; enables editor autocompletion and validation.
 
 ### Authentication
 
-- `bunkerPubkey`: 64-character hex public key of your NIP-46 bunker. nsyte stores
-  only this reference; the bunker secret is kept in your OS keychain or encrypted
-  storage, never in this file. Private keys (`nsec`/hex) are never written to the
-  config — pass them per-command with `--sec` instead.
+- Use `nsyte bunker use` to set `bunkerPubkey`, the 64-character hex public key of a saved
+  connection. The credential lives in the system keychain or encrypted file. For local private keys,
+  use `--prompt-sec`.
 
 ### Site Identity
 
-- `id`: Site identifier for named sites (kind 35128). Must match `[a-z0-9-]{1,13}`
-  per NIP-5A. Use an empty string, `null`, or omit it for a root site (kind 15128)
+- `id` identifies a named site (kind 35128). Use 1 to 13 lowercase letters, digits or hyphens,
+  ending with a letter or digit. Use an empty string, `null`, or omit it for a root site (kind
+  15128).
 - `title`: Optional site title for the manifest event
 - `description`: Optional site description for the manifest event
-- `source`: Optional repository URL (`http`/`https`) recorded as the `source` tag
-  on manifest events
+- `source`: Optional repository URL (`http`/`https`) recorded as the `source` tag on manifest events
 
 ### Relays and Servers
 
@@ -153,15 +151,14 @@ If you try to publish user-level metadata from a named site, you'll get a valida
 ### NIP-89 App Handler
 
 - `publishAppHandler`: Whether to publish app handler announcement (default: false)
-- `appHandler.id`: Optional unique identifier for this handler (defaults to site id). Used as the
-  `d` tag in kind 31990 events.
+- `appHandler.id` supplies the `d` tag for a kind 31990 event. Set it when publishing an app handler
+  for a root site. Named sites default to the site id.
 - `appHandler.kinds`: Array of event kind numbers this nsite can handle (**required** when
   `appHandler` is configured)
 
 - `appHandler.name`: Optional display name for your handler
 - `appHandler.description`: Optional description of what your handler does
-- `appHandler.icon`: Optional app icon URL (published as `picture` in the handler
-  metadata)
+- `appHandler.icon`: Optional app icon URL (published as `picture` in the handler metadata)
 - `appHandler.platforms`: Platform-specific handler configurations
   - `platforms.web.patterns`: Array of custom URL patterns for web handling
     - `url`: Full URL pattern with `<bech32>` placeholder
@@ -188,7 +185,8 @@ To pass a config-file path, relay list, server list, or bunker secret, use the c
 flag instead of an environment variable:
 
 - `--config <path>` (or `-c <path>`) — global flag, accepts the config file path
-- `--relays <list>` — per-command flag (e.g., `nsyte deploy --relays wss://relay1,wss://relay2`)
+- `--relays <list>` — per-command flag (e.g.,
+  `nsyte deploy ./dist --relays wss://relay1,wss://relay2`)
 - `--servers <list>` — per-command flag
 - `--sec <secret>` — per-command flag, accepts an `nsec`, `nbunksec`, `bunker://` URL, or 64-char
   hex secret

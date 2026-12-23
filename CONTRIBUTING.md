@@ -17,32 +17,40 @@ Thank you for your interest in contributing to nsyte! We welcome contributions f
 
 ## Development Setup
 
-### Prerequisites
+### Native CLI
 
-- Deno 2.0 or higher
-- Git
-
-### Running the Development Version
+Install Git, [stable Rust with Cargo](https://rustup.rs/) and the platform build tools for a C
+compiler and linker. The `nsyte` binary in `rust/` uses Rust 2024. From the repository root, run
 
 ```bash
-# Run the CLI in development mode
-deno task dev
+cargo run --locked -- --help
+cargo build --locked --release
+cargo test --locked
+```
 
-# Run tests
-deno task test
+Cargo writes the release executable to `target/release/nsyte` or `target\release\nsyte.exe` on
+Windows. The native executable runs without Deno. Keep `Cargo.lock` in sync when changing a
+dependency.
 
-# Build binaries
-deno task compile
+### TypeScript CLI and project tooling
+
+Install Deno 2.x for the JSR package, reference tests, documentation checks and `deno task`
+shortcuts. The unqualified `dev`, `compile` and `test` tasks use Cargo. Run the TypeScript CLI and
+its tests with
+
+```bash
+deno task dev:deno --help
+deno task test:deno
 ```
 
 ## Making Changes
 
 ### Code Style
 
-- Follow the existing code style in the project
-- Use TypeScript for all new code
-- Ensure your code passes linting: `deno lint`
-- Format your code: `deno fmt`
+- Format Rust with `cargo fmt` and run `cargo clippy --locked --all-targets`.
+- Use `deno fmt` for Markdown and TypeScript and `deno lint` for TypeScript.
+- Keep the native CLI and JSR commands in sync, including aliases, flags, help, output streams, exit
+  codes and config files.
 
 ### Commit Messages
 
@@ -53,9 +61,11 @@ deno task compile
 
 ### Testing
 
-- Add tests for new features
-- Ensure all tests pass before submitting: `deno task test`
-- Update existing tests if you change functionality
+- Add unit tests to the affected Rust module and process-level tests in `tests/`.
+- Run `cargo test --locked --test parity --test offline --test documentation` when changing the CLI.
+  Keep the TypeScript reference tests under `tests/unit/` and `tests/integration/` up to date.
+- Use temporary directories, test credentials and local relays or Blossom servers. See
+  [Testing in nsyte](tests/README.md) for focused runs and coverage.
 
 ## Submitting Changes
 
@@ -93,7 +103,8 @@ deno task compile
   - Clear description of the problem
   - Steps to reproduce
   - Expected vs actual behavior
-  - System information (OS, Deno version)
+  - OS, architecture, installation method, `nsyte --version` and the Rust or Deno version if
+    relevant
   - Error messages or logs
 
 ## Feature Requests
@@ -108,12 +119,13 @@ deno task compile
 - Update documentation for any user-facing changes
 - Documentation is built with VitePress
 - Source files are in the `docs/` directory
-- Build locally with: `deno task docs:dev`
+- Use Node.js and pnpm for VitePress. Run `deno task docs:dev` for a local preview and
+  `deno task docs:build` to check the generated site.
 - The AI agent skill in `skills/nsyte/` is documentation too: when you add or change a command,
   flag, or config field, update `skills/nsyte/SKILL.md` (and copy `src/schemas/config.schema.json`
   to `skills/nsyte/assets/config.schema.json` if the schema changed)
-- Run `deno task check-doc-drift` before opening a PR — it fails when command docs or the skill
-  drift from the source
+- Run `deno task check-doc-drift` before opening a PR to compare the command pages and skills with
+  the TypeScript reference.
 
 ## Code of Conduct
 

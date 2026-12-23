@@ -5,8 +5,9 @@ description: Options inherited by every nsyte subcommand
 
 # Global Options
 
-These options are declared on the root `nsyte` command (via Cliffy's `globalOption`) and are
-inherited by every subcommand. They are accepted in addition to each command's own flags.
+Every subcommand accepts the global `nsyte` options alongside its own flags. The parser treats `-c`
+as `--config` even after `deploy` and `run`. Use `--concurrency` for parallel uploads and
+`--cache-dir` for the resolver cache.
 
 To keep the per-command pages focused, these globals are documented here once. Each command page
 ends with a short reference line pointing back to this page; the per-command Options sections list

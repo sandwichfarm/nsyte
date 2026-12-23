@@ -61,6 +61,11 @@ Browse using NIP-05 identifier:
 nsyte browse -p alice@example.com
 ```
 
+The symbols beside each file correspond to the relay and server addresses in the header. This
+example uses three local relays and three Blossom servers.
+
+![The site browser with print.css selected in the directory tree](../../assets/rust/browse.png)
+
 ## Keyboard Shortcuts
 
 ### Navigation

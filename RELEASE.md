@@ -7,10 +7,11 @@ Releases use [changesets](https://github.com/changesets/changesets) and run auto
 
 ```
 PR + .changeset/*.md ──merge──▶ main ──changesets.yml──▶ "Version Packages" PR
-                                                          (package.json, deno.json, CHANGELOG.md)
+                                                          (package.json, deno.json, Cargo.toml,
+                                                           Cargo.lock, CHANGELOG.md)
 Version Packages PR ──merge──▶ main ──changesets.yml──▶ release.yml (workflow_call)
-                                                          ├─ build binaries (linux, macOS x2, windows)
-                                                          ├─ publish to JSR
+                                                          ├─ build Rust binaries (Linux, macOS x2, Windows)
+                                                          ├─ publish TypeScript CLI to JSR
                                                           ├─ create tag + GitHub release
                                                           │    (body = CHANGELOG.md section)
                                                           └─ dispatch publish-packages.yml
@@ -30,12 +31,14 @@ and into the GitHub release body, so write it for users.
 credit a different PR (for example when you add a changeset after the fact), start the summary with
 these lines:
 
-```md
+```text
 ---
 "@nsyte/cli": patch
 ---
 
-pr: #171 commit: 1971555 author: @dskvr
+pr: #171
+commit: 1971555
+author: @dskvr
 
 What changed, for users.
 ```
@@ -48,7 +51,8 @@ PR runs `npm run version-packages`, which:
 
 1. `changeset version`: bumps `package.json`, writes `CHANGELOG.md` and deletes the consumed
    changesets.
-2. `scripts/sync-version.ts --from-package`: copies the version into `deno.json`.
+2. `scripts/sync-version.ts --from-package` copies the version into `deno.json`, `Cargo.toml` and
+   the `nsyte` package entry in `Cargo.lock`.
 3. `deno fmt CHANGELOG.md`.
 
 The PR is opened with `GITHUB_TOKEN`, so GitHub does not start CI on it. To run CI anyway, close and
@@ -58,31 +62,54 @@ reopen the PR.
 
 When the Version Packages PR is merged, `changesets.yml` runs again. No changesets are pending, and
 `deno.json` holds a version with no `v<version>` tag, so it calls `release.yml` with that version.
-`release.yml` builds and uploads the binaries, publishes to JSR, then creates the tag on the merge
-commit along with the GitHub release. The release notes come from
-`scripts/changelog-section.ts <version>`, followed by the install instructions. Finally it
-dispatches `publish-packages.yml` (AUR, Homebrew, Scoop, winget, Nix).
+`release.yml` calls `build-binaries.yml` to build and verify native executables for Linux x86-64,
+macOS Intel and Apple Silicon, and Windows x86-64. The JSR job publishes the TypeScript package from
+`src/cli.ts`. The release job creates the tag on the merge commit and the GitHub release. The
+release notes come from `scripts/changelog-section.ts <version>`, followed by the install
+instructions. Finally it dispatches `publish-packages.yml` (AUR, Homebrew, Scoop, winget, Nix).
 
 On any push where the `deno.json` version is already tagged, nothing is released.
 
 ## Version source of truth
 
-`deno.json` is the version the CLI reports (`src/version.ts` imports it) and the version JSR
-publishes. `package.json` is private and exists only for changesets. The `version-packages` script
-keeps the two in step, and `changesets.yml` fails if they ever disagree.
+`deno.json` remains the CLI release version and JSR manifest. Changesets uses the private
+`package.json` to calculate the next version. The sync script updates the Cargo package version and
+lockfile without upgrading dependencies. Check all four files with `deno task version --check`.
 
-`package.json` deliberately has no dependencies. If it had any, Deno would record them in
-`deno.lock`, and the Nix build (which only sees `deno.json`, `deno.lock` and `src/`) would reject
-the lockfile. The changesets packages are pinned in `changesets.yml` and `changeset-check.yml`
-instead (`@changesets/cli@2.31.1`, `@changesets/changelog-github@0.5.2`). Locally, use
+Keep the root `package.json` free of dependencies so Deno's lockfile stays free of release-only
+tooling. The changesets packages are pinned in `changesets.yml` and `changeset-check.yml`
+(`@changesets/cli@2.31.1`, `@changesets/changelog-github@0.5.2`). Locally, use
 `npx @changesets/cli`. To run `npm run version-packages` locally, first run
 `npm install --no-save --no-package-lock` with the same two packages.
 
-`deno.json` sets `"nodeModulesDir": "none"` so that the root `package.json` does not switch Deno to
-a local `node_modules` directory.
+## Local release checks
+
+Use a clean checkout with stable Rust, Cargo and Deno 2.x. These commands exercise the native build
+and check the JSR package without publishing.
+
+```bash
+deno task version --check
+cargo test --locked
+cargo build --locked --release
+./target/release/nsyte --version
+deno task test:deno
+deno task test:packaging
+deno task check-doc-drift
+deno publish --dry-run
+```
+
+On Windows use `.\target\release\nsyte.exe`. To verify the Nix flake with Nix installed, run
+`deno task nix:check`. After changing the pinned `rustic-applesauce` revision in `Cargo.lock`, run
+`deno task nix:update` to refresh the Git output hash and check the flake.
 
 ## Manual fallbacks
 
+For a real release, select the commit whose checked-in version matches the requested version. The
+workflow can override the version for a trial build. Source packages and Nix use the files from the
+tagged commit, so a build-time override alone would leave them on the old version.
+
+- **Verify packaging** with the `dry_run` input to `release.yml`. It builds the artifacts and
+  prepares release notes without publishing to JSR, creating a release or dispatching package jobs.
 - **Re-run a failed release:** re-run the failed jobs of the `changesets` run, or run **Actions →
   build & release → Run workflow** with the version (`replace_release` replaces an existing GitHub
   release).
@@ -93,8 +120,9 @@ See `docs/RELEASING.md` for package-manager secrets and troubleshooting.
 
 ## Tasks
 
-| Command                    | Purpose                                                   |
-| -------------------------- | --------------------------------------------------------- |
-| `npx @changesets/cli`      | Add a changeset to the current branch.                    |
-| `npm run version-packages` | What the Version Packages PR runs. Rarely needed locally. |
-| `deno task version <ver>`  | Set the `deno.json` version by hand (recovery only).      |
+| Command                     | Purpose                                                   |
+| --------------------------- | --------------------------------------------------------- |
+| `npx @changesets/cli`       | Add a changeset to the current branch.                    |
+| `npm run version-packages`  | What the Version Packages PR runs. Rarely needed locally. |
+| `deno task version --check` | Verify the CLI, changesets and Cargo versions agree.      |
+| `deno task version <ver>`   | Sync `deno.json` and Cargo versions for recovery.         |

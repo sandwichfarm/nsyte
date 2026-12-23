@@ -5,76 +5,39 @@ description: Setting up nsyte for local development and testing
 
 # Local Development Setup
 
-This guide covers setting up nsyte for local development and testing your sites before deployment.
+## Preview a site locally
 
-## Prerequisites
-
-- [Deno](https://deno.land/) 2.0 or later
-- Git
-- A bunker-compatible signer (Amber, Alby, etc.)
-
-## Development Installation
-
-### Option 1: Install from Source
+[Install nsyte](../installation.md) and build your site. The native CLI can preview a directory and
+scan it for secrets without a signing key, Deno or a Rust toolchain.
 
 ```bash
-git clone https://github.com/sandwichfarm/nsyte.git
-cd nsyte
-deno task compile
+nsyte --version
+nsyte scan ./dist
+nsyte serve --dir ./dist
 ```
 
-### Option 2: Install from JSR
+Open `http://localhost:8080` and press Ctrl+C in the terminal to stop the server. To try it with an
+empty project, create a sample site first.
 
 ```bash
-# Install latest from JSR
-deno install -A -f -g -n nsyte jsr:@nsyte/cli
-```
-
-### Option 3: Development Build from Source
-
-```bash
-git clone https://github.com/sandwichfarm/nsyte.git
-cd nsyte
-deno install -A -f -g -n nsyte src/cli.ts
-```
-
-## Testing Your Setup
-
-### Initialize a Test Project
-
-```bash
-mkdir test-site
+mkdir -p test-site/dist
 cd test-site
+echo '<html><body><h1>Test Site</h1></body></html>' > dist/index.html
+nsyte serve --dir ./dist
+```
+
+## Preview a deployment
+
+From the project directory, configure a signing method, relays and Blossom servers. A NIP-46 bunker
+is one way to sign. Use a separate project and test credentials for development.
+
+```bash
 nsyte init
+nsyte validate
+nsyte deploy ./dist --dry-run
 ```
 
-During initialization:
-
-- Connect your bunker signer when prompted
-- Configure at least one relay for testing
-- Optionally configure blossom servers
-
-### Create Test Content
-
-```bash
-echo "<html><body><h1>Test Site</h1></body></html>" > index.html
-echo "# Test" > README.md
-```
-
-### Test Deploy
-
-```bash
-nsyte deploy .
-```
-
-### Verify Deployment
-
-```bash
-nsyte list
-```
-
-The canonical command is `list`; `ls` is also accepted as an alias (see the
-[list command reference](../usage/commands/ls.md)).
+A dry run writes the event templates locally. Inspect the paths in the manifest before publishing.
 
 ## Local Development Workflow
 
@@ -97,43 +60,62 @@ hugo
 
 ### Testing Before Deploy
 
-Test locally before uploading:
-
-```bash
-# Serve locally first
-python -m http.server 8000
-# or
-npx serve dist/
-```
+Serve the directory your generator writes. For example, use `nsyte serve --dir ./public` for Hugo's
+default output directory.
 
 ### Deploy to Test Environment
 
+Once the project points at your test relays and servers, publish the site and inspect its file tree.
+
 ```bash
-# Deploy to staging relays first
-nsyte deploy ./dist --relays "wss://test-relay.example.com"
+nsyte deploy ./dist
+nsyte list
 ```
+
+The [list command](../usage/commands/ls.md) also accepts the alias `ls`.
 
 ## Development Commands
 
-### Build Commands
+### Native CLI
+
+For changes to nsyte itself, install Git, stable Rust, Cargo and your platform's build tools. Run
+these commands from a checkout.
 
 ```bash
-# Build for current platform
-deno task compile
-
-# Build for all platforms  
-deno task compile:all
-
-# Run tests
-deno task test
+git clone https://github.com/sandwichfarm/nsyte.git
+cd nsyte
+cargo run --locked -- --help
+cargo test --locked
+cargo build --locked --release
 ```
+
+The executable is `target/release/nsyte` or `target\release\nsyte.exe` on Windows. Use
+`cargo install --locked --path .` to install your checkout. With Deno 2.x installed, the existing
+`deno task dev`, `deno task test` and `deno task compile` shortcuts also invoke Cargo.
+
+### JSR and TypeScript development
+
+With Deno 2.x, use `deno install -A -f -g -n nsyte jsr:@nsyte/cli` to install the published
+TypeScript CLI. To compare it with the native implementation, run both from the repository root.
+
+```bash
+deno task dev:deno deploy --help
+cargo run --locked -- deploy --help
+deno task test:deno
+cargo test --locked --test parity --test documentation
+deno task check-doc-drift
+```
+
+To install the local TypeScript source as a command, run
+`deno install -A -f -g -n nsyte src/cli.ts`. If another `nsyte` is installed, check your shell's
+search order as described in [Installation](../installation.md#verification-and-troubleshooting).
 
 ### Debug Mode
 
 Use verbose output for debugging:
 
 ```bash
-nsyte deploy . --verbose
+nsyte deploy ./dist --dry-run --verbose
 ```
 
 ## Configuration Tips
@@ -177,7 +159,7 @@ reference).
 
 **Permission Errors**
 
-- Ensure Deno has necessary permissions
+- For a JSR install, ensure Deno has permission to read and write the project files
 - Check file system permissions
 - Verify bunker connection
 

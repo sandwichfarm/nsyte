@@ -11,8 +11,8 @@ metadata:
 
 # nsyte — Decentralized Static Site Deployment
 
-nsyte is a Deno-based CLI that publishes static websites to the Nostr network. Files are uploaded to
-Blossom servers (content-addressed by SHA-256) and a signed manifest event is published to Nostr
+nsyte is a native Rust CLI that publishes static websites to the Nostr network. Files are uploaded
+to Blossom servers (content-addressed by SHA-256) and a signed manifest event is published to Nostr
 relays. Sites are censorship-resistant and served by any nsite gateway.
 
 Site discovery in `sites` and `browse` automatically uses NIP-77 sync with paginated REQ fallback
@@ -92,6 +92,10 @@ nsyte --version
 
 If this prints a version string, skip to [Project Setup](#project-setup).
 
+The native executable runs without Deno or a Rust toolchain. The JSR install runs the TypeScript CLI
+under Deno 2.x. Both use the command name `nsyte` and the project's `.nsite/config.json`. If
+multiple copies exist, check `which -a nsyte` or `where.exe nsyte` before changing anything.
+
 ### Package managers (recommended)
 
 ```bash
@@ -128,6 +132,21 @@ into a shell:
 curl -fsSLo /tmp/nsyte-install.sh https://nsyte.run/get/install.sh
 less /tmp/nsyte-install.sh                   # review first
 bash /tmp/nsyte-install.sh                   # use sudo only if /usr/local/bin is not writable
+```
+
+### Native build from a source checkout
+
+Use stable Rust with Cargo and a C compiler and linker. Run these from the repository root.
+
+```bash
+cargo build --locked --release
+./target/release/nsyte --version
+```
+
+On Windows use `.\target\release\nsyte.exe`. To install to Cargo's bin directory, run
+
+```bash
+cargo install --locked --path .
 ```
 
 ### Deno (any platform, requires Deno 2.x)
@@ -211,7 +230,10 @@ Config file: `.nsite/config.json` (override with the global `-c, --config <path>
 | `source`      | `string`         | —       | Repository URL (`http(s)://`) recorded as the `source` tag on the manifest                               |
 | `fallback`    | `string`         | —       | 404 fallback HTML path (e.g. `/index.html` for SPAs)                                                     |
 
-### Publishing flags (root sites only — `id` must be null/empty)
+### Publishing flags
+
+Only root sites can publish profile, relay and server lists. Both root and named sites can publish
+an app handler. Set `appHandler.id` when publishing a handler on a root site.
 
 | Field               | Type      | Description                                                                                  |
 | ------------------- | --------- | -------------------------------------------------------------------------------------------- |
@@ -280,6 +302,7 @@ Config file: `.nsite/config.json` (override with the global `-c, --config <path>
   "servers": ["https://blossom.primal.net"],
   "publishAppHandler": true,
   "appHandler": {
+    "id": "my-viewer",
     "kinds": [1, 30023],
     "name": "My Nostr Viewer",
     "description": "A viewer for notes and articles",
@@ -364,13 +387,12 @@ an already-stored bunker by pubkey and writes its `bunkerPubkey` into the projec
 
 ### Secrets storage
 
-Bunker credentials go to a platform-selected backend, best available first:
-
-1. Native keychain — macOS Keychain, Linux Secret Service (`secret-tool`), Windows Credential
-   Manager
-2. AES-256-GCM encrypted file (`~/.config/nsyte/secrets.enc` on Linux) when no keychain is usable
-3. **Plain-text JSON fallback** if the encrypted store cannot be initialized — nsyte logs a warning;
-   treat this as unprotected and tell the user
+The native CLI uses macOS Keychain, Linux Secret Service (`secret-tool`) or Windows Credential
+Manager. The encrypted file backend uses `secrets.enc` under `~/.config/nsite` or
+`$XDG_CONFIG_HOME/nsite` on Linux, `~/Library/Application Support/nsyte` on macOS and
+`%APPDATA%\nsite` on Windows. The native CLI can migrate an existing plaintext `secrets.json` and
+preserves it if migration is incomplete. Never display that file. The Deno CLI can fall back to
+plain JSON with a warning if encrypted storage fails.
 
 Force the encrypted file with `NSYTE_FORCE_ENCRYPTED_STORAGE=true`; skip the keychain with
 `NSYTE_DISABLE_KEYCHAIN=true`.
@@ -424,13 +446,15 @@ nsyte deploy ./dist --skip-secrets-scan  # only if the user confirms the finding
 | `-f, --force`                                                          | Re-upload every file, skipping server preflight checks       |
 | `--sync`                                                               | Check all servers and upload any missing blobs               |
 | `--fallback <file>`                                                    | SPA fallback: map 404 to this HTML file (e.g. `/index.html`) |
-| `-c, --concurrency <n>`                                                | Parallel uploads (default 4)                                 |
+| `--concurrency <n>`                                                    | Parallel uploads (default 4)                                 |
 | `-r, --relays` / `-s, --servers`                                       | Comma-separated overrides for this run                       |
 | `--no-config`                                                          | Ignore `.nsite/config.json`; use only CLI flags              |
 | `--use-fallbacks`                                                      | Add built-in default relays and servers                      |
 | `--publish-profile` / `--publish-relay-list` / `--publish-server-list` | Root sites only                                              |
 | `--publish-app-handler --handler-kinds 1,30023`                        | NIP-89 announcement (kind 31990)                             |
 | `-v, --verbose`                                                        | Detailed per-file / per-server output                        |
+
+Use the full `--concurrency` and `--cache-dir` flags. The parser treats `-c` as `--config`.
 
 Global flags (every command): `-c, --config <path>` and `--created-at <epoch|ISO-8601>` (override
 the `created_at` on published events, useful for reproducible deploys).

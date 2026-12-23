@@ -1,10 +1,31 @@
 # Releasing nsyte
 
-This document covers the release and package-manager publishing workflow.
-For the changesets flow (changesets on PRs, the Version Packages PR, automatic
-release on merge) see [`RELEASE.md`](https://github.com/sandwichfarm/nsyte/blob/main/RELEASE.md).
+This document covers the release and package-manager publishing workflow. For
+the changesets flow (changesets on PRs, the Version Packages PR, automatic
+release on merge) see
+[`RELEASE.md`](https://github.com/sandwichfarm/nsyte/blob/main/RELEASE.md).
 
 ---
+
+## Native builds and JSR
+
+`release.yml` calls `build-binaries.yml` to build the Rust CLI with
+`cargo build --locked --release --bin nsyte`. The build matrix runs the
+executables with `--version` and `--help`. Keep the existing download names for
+the installer and package templates.
+
+| Platform            | Release asset       |
+| ------------------- | ------------------- |
+| Linux x86-64        | `nsyte-linux`       |
+| macOS Intel         | `nsyte-macos-x64`   |
+| macOS Apple Silicon | `nsyte-macos-arm64` |
+| Windows x86-64      | `nsyte-windows.exe` |
+
+The workflow also writes versioned and compressed variants. If UPX fails or the
+result cannot run, the compressed name contains the regular binary. The separate
+JSR job publishes the Deno CLI from `src/cli.ts`. Check the shared version
+locally with `deno task version --check` and test the JSR package from a clean
+checkout with `deno publish --dry-run`.
 
 ## Release authentication and package dispatch
 
@@ -15,12 +36,12 @@ and PR events made with `GITHUB_TOKEN` do not start other workflows.
 
 `release.yml` uses the short-lived repository `GITHUB_TOKEN` to create the
 GitHub Release. The release job has job-scoped `contents: write` permission for
-the release and `actions: write` permission to dispatch
-`publish-packages.yml` after a non-draft release is created.
+the release and `actions: write` permission to dispatch `publish-packages.yml`
+after a non-draft release is created.
 
 GitHub suppresses most workflow events caused by `GITHUB_TOKEN`, including the
-`release: published` event. `workflow_dispatch` is an explicit exception, so
-the release workflow invokes that event directly with the release tag and
+`release: published` event. `workflow_dispatch` is an explicit exception, so the
+release workflow invokes that event directly with the release tag and
 `manager=all`. This avoids a long-lived `RELEASE_TOKEN` PAT and its rotation and
 expiry failure modes.
 
@@ -59,10 +80,10 @@ Check in this order:
    `softprops/action-gh-release` publishes and uploads atomically, but large
    uploads occasionally lag. Re-run `publish-packages.yml` manually via
    `workflow_dispatch`.
-3. **Asset names changed in `release.yml`** — if someone renamed the binary
-   outputs in `release.yml`, the expected-asset list in `publish-packages.yml`'s
-   poll step is stale. Update the expected names in the poll to match the
-   current `release.yml` output section.
+3. **Asset names changed in `build-binaries.yml`** — if someone renamed the
+   binary outputs in the build matrix, the expected-asset list in
+   `publish-packages.yml`'s poll step is stale. Update the expected names in the
+   poll to match the current build matrix.
 
 ---
 
@@ -480,6 +501,7 @@ produce and visually inspect the initial YAML files instead.
 
 ## Related files
 
+- `.github/workflows/build-binaries.yml` — Cargo build matrix and asset names.
 - `.github/workflows/release.yml` — the release-creation workflow. It creates
   releases with `GITHUB_TOKEN` and dispatches the package workflow after
   publishing a non-draft release.

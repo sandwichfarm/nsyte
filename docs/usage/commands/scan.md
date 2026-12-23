@@ -42,6 +42,8 @@ When groups are hidden and both input and output are terminals, the report waits
 `CI=1` or `NSITE_DISPLAY_MODE=non-interactive` to skip the prompt. Use `--verbose` to list every
 group without a prompt.
 
+![Scan results from a test project containing dummy credentials](../../assets/rust/scan.png)
+
 ## Examples
 
 Scan the current directory at the default sensitivity:
