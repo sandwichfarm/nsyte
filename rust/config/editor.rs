@@ -464,9 +464,6 @@ impl Editor {
     /// The caller suspends alternate-screen mode before prompting.
     /// Only a confirmed quit can end the session. A failed save keeps it open.
     fn prompt(&mut self, action: Dialog) -> Result<bool> {
-        // A user may respond as soon as the warning or retry text appears.
-        // Keep Enter as a keypress throughout the dialog, even between prompts.
-        let _raw = RawMode::enter()?;
         match action {
             Dialog::AddItem => {
                 let relay = self.fields[self.selected].pointer == "/relays";
@@ -581,6 +578,10 @@ async fn session(path: &Path) -> Result<()> {
         io::stdout().is_terminal() && io::stdin().is_terminal(),
         "Config editor requires an interactive terminal"
     );
+    // Keep input raw even as dialogs switch between the main and alternate
+    // screens. Otherwise a quick Enter can be translated to Ctrl-J in the
+    // gap between dropping a screen guard and opening the next prompt.
+    let _raw = RawMode::enter()?;
     let mut terminal_guard = TerminalGuard::enter()?;
     let mut editor = open(path, &mut draw).await?;
     let mut blink = true;

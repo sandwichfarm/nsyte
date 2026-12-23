@@ -242,11 +242,12 @@ fn config_editor_validates_profile_properties_and_refuses_an_invalid_save_on_exi
     tty.send("y\r");
     tty.expect("Property deleted");
     tty.send(ENTER);
-    tty.expect("Enter property name:");
-    tty.send(ENTER);
-    tty.expect("Invalid property name");
-    tty.send_unbuffered("name\r");
+    // Earlier answers remain on the primary screen. Wait for the empty
+    // prompt, then submit an empty name and its correction in one burst.
+    tty.expect_line_ending("Enter property name: ›");
+    tty.send("\rname\r");
     tty.expect("Enter value for name:");
+    assert!(tty.screen().contents().contains("Invalid property name"));
     tty.send("Field Notes\r");
     tty.expect("Property added");
     tty.send("s");
