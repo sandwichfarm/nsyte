@@ -25,7 +25,11 @@ The `network` suite uses local relay and Blossom fixtures. The `terminal` suite 
 executable through a pseudoterminal. Exercise both terminal and redirected output for interactive
 changes.
 
-Run `deno task test:packaging` for the installer and release scripts.
+Run `deno task test:packaging` with Node.js 22, Git, Bash, jq and Deno to test the Stable installer,
+version sync, Next prereleases and deployment. The tests use disposable repositories, mock GitHub
+and Bunny responses and isolated install directories. Run `deno task site:build` followed by
+`node --test scripts/next-site.test.mjs` to verify the generated links, directory aliases,
+compressed pages and search indexing directives.
 
 For Rust coverage, install `cargo-llvm-cov` and the `llvm-tools-preview` Rust component. Run
 `deno task coverage` to write `test-output/coverage.lcov` and print the summary. Use
@@ -53,6 +57,10 @@ a list to an empty string to disable those built-in defaults. Explicit URLs from
 or test data still apply.
 
 ## TypeScript reference
+
+On macOS, use `TMPDIR=/private/tmp deno task test:deno`. The reference dry-run tests expect a path
+containing `/tmp/`, and file-ignore fixtures compare paths with the physical working directory after
+`chdir`. The usual `/var/folders/…` and symlinked `/tmp` can fail these fixtures.
 
 Deno 2.x runs the JSR CLI tests in `tests/unit/` and `tests/integration/`. Name new files
 `*_test.ts` and mock external dependencies.

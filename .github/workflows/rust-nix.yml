@@ -1,9 +1,10 @@
-name: Nix
+name: Next Nix
 
 on:
   push:
+    branches: [rust]
     paths:
-      - ".github/workflows/nix.yml"
+      - ".github/workflows/rust-nix.yml"
       - "flake.lock"
       - "flake.nix"
       - "nix/**"
@@ -14,8 +15,9 @@ on:
       - "tests/**"
       - "src/schemas/**"
   pull_request:
+    branches: [rust, feat/rust-port]
     paths:
-      - ".github/workflows/nix.yml"
+      - ".github/workflows/rust-nix.yml"
       - "flake.lock"
       - "flake.nix"
       - "nix/**"
@@ -25,7 +27,6 @@ on:
       - "rust/**"
       - "tests/**"
       - "src/schemas/**"
-  workflow_dispatch:
 
 permissions:
   contents: read

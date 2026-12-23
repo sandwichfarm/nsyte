@@ -4,7 +4,7 @@ import { withBase } from "vitepress";
 const sections = [
   {
     title: "Installation",
-    text: "Install the native CLI, build with Cargo, or use Deno and JSR.",
+    text: "Download the preview and run it alongside Stable.",
     href: "/installation",
   },
   {
@@ -19,7 +19,7 @@ const sections = [
   },
   {
     title: "Guides",
-    text: "Production deployment, CI/CD, local setup, and security practices.",
+    text: "Local testing, CI/CD, deployment and security practices.",
     href: "/guides/deployment",
   },
 ];
@@ -30,12 +30,12 @@ const sections = [
     <section class="docs-landing-hero">
       <div class="docs-landing-grid" aria-hidden="true"></div>
       <div class="docs-landing-inner">
-        <p class="docs-landing-kicker">Documentation</p>
-        <h1 id="docs-landing-title">nsyte</h1>
-        <p class="docs-landing-tagline">Unstoppable publishing for the sovereign web</p>
-        <div class="docs-landing-command" aria-label="Install command">
-          <code>curl -fsSL https://nsyte.run/get/install.sh | bash</code>
-        </div>
+        <p class="docs-landing-kicker">Preview documentation</p>
+        <h1 id="docs-landing-title">nsyte<sup> next</sup></h1>
+        <p class="docs-landing-tagline">
+          Test the Rust rewrite alongside Stable. Use a separate project and test credentials.
+        </p>
+        <a class="docs-landing-command" :href="withBase('/installation')">Try Next →</a>
       </div>
     </section>
 

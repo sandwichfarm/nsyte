@@ -2,6 +2,5 @@
 "@nsyte/cli": minor
 ---
 
-The downloadable nsyte CLI now runs as a native Rust binary. Keep using the same installer,
-`nsyte` command, project configuration and stored bunker connections. The JSR entry point remains
-available for Deno users.
+Try the native Rust preview through the Next download page. Stable remains the default for the
+installer, package managers and JSR. The preview uses the same nsite protocols and project files.

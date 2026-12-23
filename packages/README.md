@@ -1,9 +1,9 @@
 # Package Templates
 
-This directory is the source of truth for OS package-manager templates and release publish
-automation.
+The `main` branch owns production packages. The native recipes here are for testing ahead of
+cutover. The [Next workflow](../RELEASE.md) publishes GitHub prereleases only.
 
-## Active release pipelines
+## Stable release pipelines
 
 - `aur/nsyte/` - AUR `nsyte` source-build template, published by
   `.github/workflows/publish-packages.yml` after AUR SSH is configured

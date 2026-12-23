@@ -2,12 +2,12 @@
 
 ![nsyte screen demo](./static/nsyte-readme-header.png)
 
-## **nsyte is a Rust CLI for publishing static websites on Nostr and Blossom. [Learn about nsites](https://nsite.run/#what)**
+## **Publish static websites on Nostr and Blossom with nsyte. [Learn about nsites](https://nsite.run/#what)**
 
-[![Build](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml)
+[![Stable build](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml)
 [![Doc Drift Gate](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml)
-[![Deploy Docs](https://github.com/sandwichfarm/nsyte/actions/workflows/docs.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/docs.yml)
-[![Tests & Coverage](https://github.com/sandwichfarm/nsyte/actions/workflows/test-coverage.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/test-coverage.yml)
+[![Stable docs](https://github.com/sandwichfarm/nsyte/actions/workflows/docs.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/docs.yml)
+[Next workflow runs](https://github.com/sandwichfarm/nsyte/actions?query=branch%3Arust+workflow%3ANext)
 [![AI Slop Score](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fsandwichfarm%2Fnsyte%2Fmain%2F.github%2Fbadges%2Faislop-score.json)](https://github.com/sandwichfarm/nsyte/actions/workflows/aislop-badge.yml)
 
 [![skills.sh](https://skills.sh/b/sandwichfarm/nsyte)](https://skills.sh/sandwichfarm/nsyte)
@@ -33,6 +33,17 @@
 
 </div>
 
+## Release channels
+
+**Stable** is the recommended CLI. The installer, package managers and
+[documentation](https://nsyte.run/docs/) follow `main`.
+
+**[Next](https://nsyte.run/next/)** is our Rust rewrite in progress on the
+[`rust` branch](https://github.com/sandwichfarm/nsyte/tree/rust). Try a `-rust` prerelease in a test
+project and [report differences](https://github.com/sandwichfarm/nsyte/issues/new) with your OS and
+`nsyte --version`. Read the [Next docs](https://nsyte.run/next/docs/) before testing. Both channels
+use the same nsite protocols.
+
 ## Key Features
 
 - 🚀 **Fast & Efficient** - Concurrent uploads with smart diffing
@@ -49,12 +60,12 @@
 > nsyte is a fork of [nsite-cli](https://github.com/flox1an/nsite-cli) by florian
 > [github](https://github.com/flox1an)
 > [npub](https://njump.me/npub1klr0dy2ul2dx9llk58czvpx73rprcmrvd5dc7ck8esg8f8es06qs427gxc). nsyte
-> was first rewritten in TypeScript for Deno. The standalone CLI now runs natively in Rust.
+> was rewritten in TypeScript for Deno. Development of the native Rust preview continues on `rust`.
 
 ## Quick Start
 
 ```bash
-# Install script
+# Install Stable
 curl -fsSL https://nsyte.run/get/install.sh | bash
 
 # Run these from your site project after building it into ./dist
@@ -79,27 +90,35 @@ nsyte deploy ./dist
 
 ## Installation
 
-The install script and [GitHub releases](https://github.com/sandwichfarm/nsyte/releases) provide a
-native `nsyte` executable. It runs without a Rust toolchain or Deno. See the
-[installation guide](docs/installation.md) for Homebrew, Scoop, AUR, Nix and manual downloads.
+Use the [Stable installation guide](https://nsyte.run/docs/installation/) for the regular
+executable, package managers and JSR. The installer above selects Stable and keeps the existing
+`nsyte` command and install path.
 
-### Build from source
+### Try Next alongside Stable
 
-From a checkout with [Rust and Cargo](https://rustup.rs/) installed, run
+Choose your platform on the [Next download page](https://nsyte.run/next/). Check the digest in
+`SHA256SUMS`, then follow the [Next installation guide](https://nsyte.run/next/docs/installation/)
+to run the file as `nsyte-next` or `nsyte-next.exe`. Its version ends in `-rust`. Both channels use
+`.nsite/config.json` and can access the same credential store. Start with a test project and test
+credentials. Keep Stable for production.
+
+### Build Next from source
+
+Install [Rust and Cargo](https://rustup.rs/) and your platform's build tools.
 
 ```bash
+git clone --branch rust https://github.com/sandwichfarm/nsyte.git nsyte-next-src
+cd nsyte-next-src
 cargo build --locked --release
 ./target/release/nsyte --version
 ```
 
-On Windows the executable is `target\release\nsyte.exe`. To put the native CLI on your Cargo path,
-run `cargo install --locked --path .` from the repository root.
+On Windows the executable is `target\release\nsyte.exe`. Local checkouts use the base version. The
+release workflow adds `-rust` to the distributed preview.
 
 ### Using Deno
 
-The [JSR package](https://jsr.io/@nsyte/cli) continues to run the TypeScript CLI and requires Deno
-2.x. Both installations use the command name `nsyte` and the project file `.nsite/config.json`. If
-you install both, your shell uses the first one on `PATH`.
+The [JSR package](https://jsr.io/@nsyte/cli) runs the Stable TypeScript CLI and requires Deno 2.x.
 
 ```bash
 deno install -A -f -g -n nsyte jsr:@nsyte/cli
@@ -389,8 +408,8 @@ nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 
 ### GitHub Actions Example
 
-This example uses the standalone Linux binary on an x86-64 runner and the relays and servers from
-`.nsite/config.json`. Replace the build comment with the steps for your site.
+This production example uses the Stable Linux binary on an x86-64 runner and the relays and servers
+from `.nsite/config.json`. Replace the build comment with the steps for your site.
 
 ```yaml
 on:
@@ -619,6 +638,9 @@ If credentials aren't persisting on Linux:
 - **Credentials lost after reboot**: Check if system attributes (hostname, username) changed
 
 ## Development
+
+Target `main` for Stable changes. Target `rust` for Next-specific fixes, tests and documentation.
+See [Contributing](CONTRIBUTING.md) for branch sync and verification.
 
 ### Native CLI
 

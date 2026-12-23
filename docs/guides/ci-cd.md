@@ -5,6 +5,9 @@ description: Setting up continuous integration and deployment for nsyte sites
 
 # CI/CD
 
+Use Stable for production. Test Next in a separate workflow with a test identity and isolated
+endpoints.
+
 Build the site into a dedicated output directory such as `dist/`. The standalone release binary runs
 on a CI runner without Deno or Rust. Commit your project's public relays and Blossom servers in
 `.nsite/config.json` or supply them to `deploy` with `--relays` and `--servers`.
@@ -22,15 +25,14 @@ as `NBUNK_SECRET`. The command prints it once and does not save it in the projec
 
 ## GitHub Actions
 
-Use [nsite-action](https://github.com/sandwichfarm/nsite-action) for a deploy step, or install the
-binary directly to run commands such as `scan` and `validate`.
+For Stable, see [nsite-action](https://github.com/sandwichfarm/nsite-action). To test Next, download
+the pinned executable directly.
 
 ### Pinned Linux binary
 
-Set the repository variable `CLI_VERSION` to a
-[release version](https://github.com/sandwichfarm/nsyte/releases) without the leading `v`. The
-example below runs on x86-64 Linux. Add your build steps where indicated, then save the workflow as
-`.github/workflows/deploy-nsite.yml`.
+Set `CLI_VERSION` to the version shown on [Next downloads](https://nsyte.run/next/), including
+`-rust` and omitting the leading `v`. The example below runs on x86-64 Linux. Add your build steps
+where indicated, then save the workflow as `.github/workflows/deploy-nsite.yml`.
 
 ```yaml
 name: Deploy nsite
@@ -54,10 +56,11 @@ jobs:
         env:
           VERSION: ${{ vars.CLI_VERSION }}
         run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rust$ ]] || exit 1
           curl -fsSLo "$RUNNER_TEMP/nsyte" \
             "https://github.com/sandwichfarm/nsyte/releases/download/v${VERSION}/nsyte-linux-${VERSION}"
           chmod +x "$RUNNER_TEMP/nsyte"
-          "$RUNNER_TEMP/nsyte" --version
+          "$RUNNER_TEMP/nsyte" --version | grep -Fx "nsyte $VERSION"
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
       - name: Check config and site files
@@ -75,14 +78,7 @@ The validation step expects `.nsite/config.json`. To supply all settings on the 
 that step's `nsyte validate` invocation and add `--no-config`, `--relays` and `--servers` to the
 deploy command.
 
-### Deno and JSR
+### Return to Stable
 
-For an existing Deno workflow, replace just the binary installation step with the following steps to
-continue running the TypeScript package.
-
-```yaml
-- uses: denoland/setup-deno@v2
-  with:
-    deno-version: v2.x
-- run: deno install -A -f -g -n nsyte jsr:@nsyte/cli
-```
+For production, use the [Stable CI guide](https://nsyte.run/docs/guides/ci-cd/). The standard
+installer, `releases/latest` URL and JSR package all select Stable.

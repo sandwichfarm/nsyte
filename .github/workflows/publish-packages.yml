@@ -31,6 +31,12 @@ permissions:
 
 jobs:
   setup:
+    # GitHub's published event includes prereleases. Only ship Stable to package managers.
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease &&
+       !endsWith(github.event.release.tag_name, '-rust')) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+       !endsWith(inputs.tag, '-rust'))
     name: Setup - poll assets and compute checksums
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -47,6 +53,10 @@ jobs:
         env:
           INPUT_TAG: ${{ github.event.release.tag_name || github.event.inputs.tag }}
         run: |
+          [[ "$INPUT_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Expected a Stable release tag, e.g. v0.29.2."
+            exit 1
+          }
           TAG="${INPUT_TAG}"
           VERSION="${TAG#v}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -70,7 +80,7 @@ jobs:
             NAMES=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' 2>/dev/null || echo "")
             ALL_PRESENT=true
             for expected in $EXPECTED; do
-              if ! grep -Fxq -- "$expected" <<< "$NAMES"; then
+              if ! echo "$NAMES" | grep -qF "$expected"; then
                 ALL_PRESENT=false
                 break
               fi
@@ -392,7 +402,7 @@ jobs:
           - system: aarch64-darwin
             runner: macos-15
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - name: Checkout release source
         uses: actions/checkout@v7

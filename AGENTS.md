@@ -6,6 +6,10 @@
 sites to the Nostr network and Blossom blob storage servers for decentralized, censorship-resistant
 hosting.
 
+Stable ships from `main`. This branch tracks the Next preview. Base Next work on `rust` and target
+`rust` in PRs. Shared changes land on `main` first. See [CONTRIBUTING.md](CONTRIBUTING.md) to sync.
+The current production installer and package managers select Stable.
+
 `rust/` contains the native CLI (Rust 2024, Tokio, rustic-applesauce). `src/` contains the
 TypeScript CLI published to JSR (Deno, Cliffy, Applesauce). Keep the command names, aliases,
 options, exit codes, terminal output, project files and event formats consistent across both. The
@@ -168,26 +172,21 @@ npx @changesets/cli --empty  # CI, docs, tests or refactors that should not be r
   what changed and why they care, not how it was implemented.
 - Bump rules (pre-1.0): `patch` for fixes and small behaviour changes, `minor` for new commands,
   flags or notable features, `major` only for an intentional 1.0 or breaking release.
-- Let the Version Packages PR update `package.json`, `deno.json`, `Cargo.toml`, `Cargo.lock` and
-  `CHANGELOG.md` for a release.
+- Stable version bumps belong on `main`. On `rust`, synchronize the base version with
+  `deno task version --from-package` after a sync.
 - To credit a different PR, commit or author than the one that adds the changeset, start the summary
   with `pr: #123`, `commit: abc1234` and `author: @name` lines, one per line.
 
 ## Release Procedure
 
-Releases are automated (see `RELEASE.md`):
+Follow [RELEASE.md](RELEASE.md). Only `main` runs the Stable release process. The Next workflow runs
+on PRs into `rust` and on pushes there. A checked push can publish a single `vX.Y.Z-rust` prerelease
+for a matching Stable tag. Keep the suffix out of tracked manifests. Never dispatch JSR, package
+manager or main site jobs for a preview.
 
-1. PRs with changesets merge to `main`. `.github/workflows/changesets.yml` opens or updates a
-   **Version Packages** PR. That PR bumps `package.json`, syncs `deno.json` and the Cargo package
-   version, and writes `CHANGELOG.md`.
-2. Merging the Version Packages PR releases. The same workflow sees that the `deno.json` version has
-   no tag and calls `release.yml`. That workflow builds the binaries, publishes to JSR, creates the
-   tag and the GitHub release (whose body is the `CHANGELOG.md` section), and dispatches
-   `publish-packages.yml`.
-
-Don't tag or push releases by hand. `deno.json` stays the version source of truth for the CLI.
-`package.json` exists only so changesets can track the version, and `deno.json` sets
-`"nodeModulesDir": "none"` so Deno ignores it.
+Next publishes only `/next/` and `/next/docs/`. Keep the preview pages out of search indexes. Run
+`deno task site:build` and `node --test scripts/next-site.test.mjs` for site changes. Use
+`deno task test:packaging` to exercise the installer, release and deployment offline.
 
 ## Publishing & Compatibility
 

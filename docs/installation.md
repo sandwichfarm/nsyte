@@ -1,317 +1,112 @@
 ---
-title: Installation Guide
-description: How to install nsyte on different platforms
+title: Install Next
+description: Download the nsyte Next preview for macOS, Linux or Windows and test it alongside Stable.
 ---
 
-# Installation Guide
+# Install Next
 
-For a standalone `nsyte` command, use the install script, a package manager, a
-[release binary](#pre-built-binaries) or [build with Cargo](#building-from-source). These paths use
-the native Rust CLI. They do not require Deno at runtime.
+Next is a preview of the Rust rewrite. Use **[Stable](https://nsyte.run/docs/installation/)** for
+production. The channel tells you which CLI you are running. Both channels support the same nsite
+protocols.
 
-The [JSR package](#using-deno) runs the TypeScript CLI under Deno 2.x. Both use `.nsite/config.json`
-in your project and the same command name. If switching installations, check which `nsyte` your
-shell finds before deploying.
+## Download the preview
 
-## Quick Install (Recommended)
+1. Open [Next downloads](https://nsyte.run/next/) and choose your platform. The tag and filename
+   both end in `-rust` before any file extension.
+2. Save the binary and the linked `SHA256SUMS` file in an empty directory. Check the digest for the
+   filename you downloaded.
+3. Keep your existing `nsyte` command. Run the new binary from this directory as `nsyte-next`.
 
-The easiest way to install nsyte is using the install script. It downloads the appropriate
-pre-compiled binary from the GitHub releases page for your platform and architecture.
+| Platform            | File for a release tagged `vX.Y.Z-rust` |
+| ------------------- | --------------------------------------- |
+| macOS Apple Silicon | `nsyte-macos-arm64-X.Y.Z-rust`          |
+| macOS Intel         | `nsyte-macos-x64-X.Y.Z-rust`            |
+| Linux x86-64        | `nsyte-linux-X.Y.Z-rust`                |
+| Windows x64         | `nsyte-windows-X.Y.Z-rust.exe`          |
+
+The following commands assume the directory contains just one downloaded binary. Stop if the digest
+differs from the checksum for that filename.
 
 ::: code-group
 
-```bash [curl]
-curl -fsSL https://nsyte.run/get/install.sh | bash
+```bash [macOS / Linux]
+shasum -a 256 nsyte-*-rust
+cat SHA256SUMS
+# After checking the digest
+mv nsyte-*-rust nsyte-next
+chmod +x ./nsyte-next
+./nsyte-next --version
+./nsyte-next --help
 ```
 
-```bash [wget]
-wget -qO- https://nsyte.run/get/install.sh | bash
+```powershell [Windows PowerShell]
+Get-FileHash .\nsyte-windows-*-rust.exe -Algorithm SHA256
+Get-Content .\SHA256SUMS
+# After checking the digest
+Get-Item .\nsyte-windows-*-rust.exe | Rename-Item -NewName nsyte-next.exe
+.\nsyte-next.exe --version
+.\nsyte-next.exe --help
 ```
 
 :::
 
-The script will:
+A downloaded preview prints `nsyte X.Y.Z-rust`. Examples in these docs use `nsyte` for brevity.
+Substitute `./nsyte-next` or `.\nsyte-next.exe` when running them. The program needs neither Deno
+nor Cargo at runtime.
 
-- Detect your operating system (macOS, Linux, Windows) and CPU architecture
-- Download the matching pre-compiled binary from the latest GitHub release
-- Place the binary in a directory on your PATH (`/usr/local/bin` on Linux/macOS by default)
-- Verify the binary runs
+The GitHub prerelease also offers compressed files. Linux and Windows use UPX when the packed
+executable passes its startup check. macOS always uses the standard executable.
 
-The script does not use Homebrew, apt, dnf, pacman, AUR helpers, Scoop, or Chocolatey. It always
-uses the direct binary download path. Package-manager installs are available separately where noted
-below.
+## Try a local project
 
-## Package Managers
-
-### Homebrew
+Use a test directory and test credentials. Stable and Next read the same `.nsite/config.json` and
+can access the same [stored connections](./guides/security-platforms.md). A separate executable does
+not isolate credentials. For an isolated credential store, use a separate OS account.
 
 ```bash
-brew tap sandwichfarm/nsyte https://github.com/sandwichfarm/homebrew-nsyte
-brew install nsyte
+mkdir -p example-site
+echo '<h1>Hello from Next</h1>' > example-site/index.html
+./nsyte-next scan ./example-site
+./nsyte-next serve --dir ./example-site
 ```
 
-### Scoop
+Open `http://localhost:8080` and press Ctrl+C to stop the server. See
+[Local development](./guides/local-setup.md) for deployment previews. To report a difference,
+[open an issue](https://github.com/sandwichfarm/nsyte/issues/new) with your OS, the output of
+`--version` for both channels and a minimal example. Remove secrets and private URLs.
 
-```powershell
-scoop bucket add nsyte https://github.com/sandwichfarm/scoop-nsyte
-scoop install nsyte
-```
+## Update or return to Stable
 
-### AUR
+Download the new preview into an empty directory and verify it again. The standard installer,
+package managers and JSR track Stable. To stop testing, delete the preview executable and run
+`nsyte --version`. Leave your configuration and credential store in place.
 
-Choose one package. `nsyte` builds from source with Cargo and `nsyte-bin` installs the release
-binary.
+If you replaced the Stable binary, restore it using your original installation method. For an
+installation managed by the shell script, force a reinstall even if the numeric versions match.
 
 ```bash
-yay -S nsyte
-# or
-yay -S nsyte-bin
-```
-
-`nsite-git` is prepared for AUR but is not public until the first authenticated AUR push is
-completed.
-
-### Nix
-
-With flakes enabled, run the CLI directly or install it in your profile.
-
-```bash
-nix run github:sandwichfarm/nsyte -- --help
-nix profile install github:sandwichfarm/nsyte#nsyte
-```
-
-To build from a local checkout, run `nix build .#nsyte` and use `./result/bin/nsyte`.
-
-## AI Agent Skill
-
-If you use an AI coding agent (Claude Code, Codex, Cursor, OpenCode, Copilot, Gemini CLI, …),
-install the nsyte [Agent Skill](https://skills.sh/sandwichfarm/nsyte) so the agent knows how to set
-up, deploy, inspect, and troubleshoot nsites:
-
-```bash
-npx skills add sandwichfarm/nsyte
-```
-
-See the [Agent Skills guide](guides/agent-skills.md) for options and manual installation.
-
-## Universal Installation
-
-### Using Deno
-
-Install [Deno 2.x](https://deno.com/) and use this command to install or update the TypeScript CLI
-from JSR.
-
-```bash
-deno install -A -f -g -n nsyte jsr:@nsyte/cli
-```
-
-This creates a global command named `nsyte` (`-g -n nsyte`), replaces an existing Deno installation
-of that name (`-f`) and grants all Deno permissions (`-A`). Keep Deno installed to run it.
-
-To pin a specific release, append the version to the package name.
-
-```bash
-deno install -A -f -g -n nsyte jsr:@nsyte/cli@0.26.0
-```
-
-See [JSR releases](https://jsr.io/@nsyte/cli/versions) for the list of published versions.
-
-### Pre-built Binaries
-
-Choose a file for your platform on the [Releases](https://github.com/sandwichfarm/nsyte/releases)
-page. The file names also work with the `releases/latest/download/` URL.
-
-| Platform            | Release asset       |
-| ------------------- | ------------------- |
-| Linux x86-64        | `nsyte-linux`       |
-| macOS Intel         | `nsyte-macos-x64`   |
-| macOS Apple Silicon | `nsyte-macos-arm64` |
-| Windows x86-64      | `nsyte-windows.exe` |
-
-The installer accepts `--compressed` on all platforms. Linux and Windows offer smaller downloads
-when the compressed executable passes its startup check. The macOS download names both serve the
-standard executable because forcing UPX compression can prevent the CLI from starting.
-
-**Linux/macOS Manual Installation**
-
-1. Run the command for your platform.
-
-::: code-group
-
-```bash [Linux x86-64]
-curl -fsSLo nsyte https://github.com/sandwichfarm/nsyte/releases/latest/download/nsyte-linux
-```
-
-```bash [macOS Intel]
-curl -fsSLo nsyte https://github.com/sandwichfarm/nsyte/releases/latest/download/nsyte-macos-x64
-```
-
-```bash [macOS Apple Silicon]
-curl -fsSLo nsyte https://github.com/sandwichfarm/nsyte/releases/latest/download/nsyte-macos-arm64
-```
-
-:::
-
-2. Make the binary executable:
-
-```bash
-chmod +x nsyte
-```
-
-3. Move the executable to a directory on your `PATH`. For a system-wide install, use
-   `sudo mv nsyte /usr/local/bin/`. To install for your user, run
-
-```bash
-mkdir -p ~/.local/bin
-mv nsyte ~/.local/bin/
-export PATH="$HOME/.local/bin:$PATH"
-```
-
-Add the `export` line to your shell profile if needed for future sessions.
-
-4. Verify the installation:
-
-```bash
+curl -fsSL https://nsyte.run/get/install.sh | bash -s -- --force
 nsyte --version
 ```
 
-**Windows Manual Installation**
+## Building from source
 
-1. Download `nsyte-windows.exe` from the
-   [releases page](https://github.com/sandwichfarm/nsyte/releases)
-
-2. Rename the file:
-   - Rename `nsyte-windows.exe` to `nsyte.exe`
-
-3. Choose installation location:
-   - **Option A**: System-wide (requires admin)
-     - Move to `C:\Program Files\nsyte\`
-     - Add `C:\Program Files\nsyte` to system PATH
-
-   - **Option B**: User installation
-     - Create folder `%USERPROFILE%\bin`
-     - Move `nsyte.exe` to this folder
-     - Add `%USERPROFILE%\bin` to user PATH
-
-4. Add to PATH (Windows 10/11):
-   - Open Settings → System → About → Advanced system settings
-   - Click "Environment Variables"
-   - Under "User variables" or "System variables", find "Path"
-   - Click "Edit" → "New"
-   - Add your chosen installation directory
-   - Click "OK" to save
-
-5. Verify installation (open new Command Prompt):
-
-```cmd
-nsyte --version
-```
-
-## Building from Source
-
-Install Git, [stable Rust with Cargo](https://rustup.rs/) and the platform build tools for a C
-compiler and linker. From the repository root, Cargo fetches dependencies pinned in `Cargo.lock` and
-builds the native CLI.
+Install Git, [stable Rust with Cargo](https://rustup.rs/) and a C compiler and linker. Checkout
+builds use the base version. The release workflow adds the `-rust` suffix in its build directory.
 
 ```bash
-git clone https://github.com/sandwichfarm/nsyte.git
-cd nsyte
+git clone --branch rust https://github.com/sandwichfarm/nsyte.git nsyte-next-src
+cd nsyte-next-src
 cargo build --locked --release
+./target/release/nsyte --version
 ```
 
-Run `./target/release/nsyte --version` on Linux or macOS and `.\target\release\nsyte.exe --version`
-in Windows PowerShell. To install on your Cargo path, run
+The Windows executable is `target\release\nsyte.exe`. To run the branch using Nix flakes, use
+`nix run github:sandwichfarm/nsyte/rust -- --help`.
 
-```bash
-cargo install --locked --path .
-nsyte --version
-```
+## Verification and troubleshooting
 
-On Linux and macOS, you can also copy the binary directly to your existing location, for example
-`sudo install -m 755 target/release/nsyte /usr/local/bin/nsyte`.
-
-### Existing Deno build commands
-
-`deno task compile` invokes Cargo and writes `dist/nsyte` (`dist/nsyte.exe` on Windows). On Linux
-and macOS, `deno task install` builds the same executable and installs it at `/usr/local/bin/nsyte`.
-You need write access to that directory.
-
-The `compile:linux`, `compile:macos` (Intel), `compile:macos:arm64` and `compile:windows` tasks
-build specific targets. Each target requires its Rust toolchain, linker and platform SDK. Use
-`deno task compile:all` only on a host configured for every target.
-
-See [Local Development Setup](./guides/local-setup.md) for running and testing a checkout.
-
-## Verification and Troubleshooting
-
-### Verify Installation
-
-After installation, verify nsyte is working correctly:
-
-```bash
-# Check version
-nsyte --version
-
-# View help
-nsyte --help
-```
-
-### Common Issues and Solutions
-
-**Command not found**
-
-- Ensure the installation directory is in your PATH
-- Restart your terminal or reload your shell configuration
-- For user installations, check `~/.local/bin` is in PATH
-
-**Permission denied**
-
-- Linux/macOS: Ensure the binary has execute permissions: `chmod +x $(which nsyte)`
-- Windows: Run as administrator if installed system-wide
-
-**Version mismatch**
-
-- Multiple installations may exist, check with:
-  ```bash
-  # Linux/macOS
-  which -a nsyte
-
-  # Windows
-  where.exe nsyte
-  ```
-- Put the preferred installation first on `PATH`. Cargo normally installs into `~/.cargo/bin` and
-  Deno into `~/.deno/bin`.
-
-**Network issues during installation**
-
-- Check your internet connection
-- Try using a different installation method
-- For corporate networks, check proxy settings
-
-**Missing dependencies**
-
-- Deno installation requires network access to download the JSR package
-- The native CLI runs without Deno or Cargo. On Linux, system keyring integration uses
-  `secret-tool`. See [Platform Security](./guides/security-platforms.md) for storage details.
-
-### Getting Help
-
-If you encounter issues:
-
-1. Check the [security troubleshooting guide](./guides/security-troubleshooting.md)
-2. Search [existing issues](https://github.com/sandwichfarm/nsyte/issues)
-3. Open a [new issue](https://github.com/sandwichfarm/nsyte/issues/new) with:
-   - Your operating system and version
-   - Installation method used
-   - Complete error messages
-   - Steps to reproduce
-
-## Next Steps
-
-Now that nsyte is installed, you're ready to start publishing to the decentralized web:
-
-- **[Quick Start Guide](./usage/index.md)** - Initialize and deploy your first site
-- **[Configuration Options](./usage/configuration.md)** - Customize nsyte for your needs
-- **[Deployment Strategies](./guides/deployment.md)** - Learn best practices for production
-  deployments
-- **[CI/CD Integration](./guides/ci-cd.md)** - Automate your deployments
+- Check `which -a nsyte` on Linux or macOS and `where.exe nsyte` on Windows to find Stable.
+- Check that the selected architecture matches your machine and the file is executable.
+- Read [security troubleshooting](./guides/security-troubleshooting.md) for credential and keychain
+  issues.

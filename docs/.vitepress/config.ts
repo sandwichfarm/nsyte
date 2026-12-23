@@ -2,10 +2,10 @@ import { posix } from "node:path";
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-  title: "nsyte",
-  description: "Documentation for nsyte - publish your site to nostr and blossom servers",
-  base: "/docs/",
-  outDir: "../dist/docs",
+  title: "nsyte Next",
+  description: "Test the nsyte Next preview for publishing static sites to Nostr and Blossom.",
+  base: "/next/docs/",
+  outDir: "../dist/next/docs",
   cleanUrls: true,
   markdown: {
     config(md) {
@@ -16,9 +16,13 @@ export default defineConfig({
         const token = tokens[index];
         const href = token.attrGet("href");
         if (
-          env.relativePath && href && !href.startsWith("/") && /^[^:#?]+\.md([?#]|$)/.test(href)
+          env.relativePath && href && !href.startsWith("/") &&
+          /^[^:#?]+\.md([?#]|$)/.test(href)
         ) {
-          token.attrSet("href", posix.resolve("/", posix.dirname(env.relativePath), href));
+          token.attrSet(
+            "href",
+            posix.resolve("/", posix.dirname(env.relativePath), href),
+          );
         }
         return renderLink(tokens, index, options, env, self);
       };
@@ -27,14 +31,25 @@ export default defineConfig({
   srcExclude: [
     "README.md",
     "JSR_SETUP.md",
+    "PACKAGE_MANAGERS.md",
+    "RELEASING.md",
     "overrides/**",
     "stylesheets/**",
     "javascripts/**",
   ],
   head: [
-    ["link", { rel: "icon", type: "image/svg+xml", href: "/docs/assets/favicon.svg" }],
+    ["meta", { name: "robots", content: "noindex, nofollow" }],
+    ["link", {
+      rel: "icon",
+      type: "image/svg+xml",
+      href: "/next/docs/assets/favicon.svg",
+    }],
     ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],
-    ["link", { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" }],
+    ["link", {
+      rel: "preconnect",
+      href: "https://fonts.gstatic.com",
+      crossorigin: "",
+    }],
     [
       "link",
       {
@@ -45,12 +60,13 @@ export default defineConfig({
     ],
   ],
   themeConfig: {
+    siteTitle: "nsyte<sup> next</sup>",
     nav: [
-      { text: "Home", link: "https://nsyte.run/" },
-      { text: "Docs", link: "/" },
+      { text: "Download Next", link: "https://nsyte.run/next/" },
       { text: "Install", link: "/installation" },
       { text: "Commands", link: "/usage/commands" },
       { text: "Guides", link: "/guides/deployment" },
+      { text: "Stable docs", link: "https://nsyte.run/docs/" },
     ],
     sidebar: [
       {
@@ -97,7 +113,10 @@ export default defineConfig({
           { text: "Deployment", link: "/guides/deployment" },
           { text: "Security", link: "/guides/security" },
           { text: "Platform Security", link: "/guides/security-platforms" },
-          { text: "Security Troubleshooting", link: "/guides/security-troubleshooting" },
+          {
+            text: "Security Troubleshooting",
+            link: "/guides/security-troubleshooting",
+          },
           { text: "CI/CD", link: "/guides/ci-cd" },
           { text: "Local Setup", link: "/guides/local-setup" },
           { text: "AI Agent Skills", link: "/guides/agent-skills" },
@@ -109,10 +128,13 @@ export default defineConfig({
       provider: "local",
     },
     socialLinks: [
-      { icon: "github", link: "https://github.com/sandwichfarm/nsyte" },
+      {
+        icon: "github",
+        link: "https://github.com/sandwichfarm/nsyte/tree/rust",
+      },
     ],
     footer: {
-      message: "Published to the decentralized web with nsyte.",
+      message: "Next is a preview. Use Stable for production.",
       copyright: "MIT Licensed",
     },
   },

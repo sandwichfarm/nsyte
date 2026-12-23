@@ -11,9 +11,9 @@ metadata:
 
 # nsyte — Decentralized Static Site Deployment
 
-nsyte is a native Rust CLI that publishes static websites to the Nostr network. Files are uploaded
-to Blossom servers (content-addressed by SHA-256) and a signed manifest event is published to Nostr
-relays. Sites are censorship-resistant and served by any nsite gateway.
+nsyte publishes static websites to the Nostr network. Files are uploaded to Blossom servers
+(content-addressed by SHA-256) and a signed manifest event is published to Nostr relays. Sites are
+censorship-resistant and served by any nsite gateway.
 
 Site discovery in `sites` and `browse` automatically uses NIP-77 sync with paginated REQ fallback
 for relays without working NIP-77 support. Repeated syncs reuse events loaded in the same session.
@@ -92,9 +92,11 @@ nsyte --version
 
 If this prints a version string, skip to [Project Setup](#project-setup).
 
-The native executable runs without Deno or a Rust toolchain. The JSR install runs the TypeScript CLI
-under Deno 2.x. Both use the command name `nsyte` and the project's `.nsite/config.json`. If
-multiple copies exist, check `which -a nsyte` or `where.exe nsyte` before changing anything.
+Use Stable by default. The installer, package managers and JSR select Stable. For explicit testing
+of the Next preview, use the [Next downloads](https://nsyte.run/next/) and
+[Next documentation](https://nsyte.run/next/docs/). Keep the preview alongside Stable and verify
+that the downloaded executable prints a version ending in `-rust`. Use a test project and test
+credentials. Both channels can access the same credential store and `.nsite/config.json`.
 
 ### Package managers (recommended)
 
@@ -136,7 +138,8 @@ bash /tmp/nsyte-install.sh                   # use sudo only if /usr/local/bin i
 
 ### Native build from a source checkout
 
-Use stable Rust with Cargo and a C compiler and linker. Run these from the repository root.
+To build Next, use stable Rust with Cargo and a C compiler and linker from a checkout of the `rust`
+branch.
 
 ```bash
 cargo build --locked --release
