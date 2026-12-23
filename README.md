@@ -38,10 +38,10 @@
 **Stable** is the recommended CLI. The installer, package managers and
 [documentation](https://nsyte.run/docs/) follow `main`.
 
-**[Next](https://nsyte.run/rust/)** is our Rust rewrite in progress on the
+**[Next](https://nsyte.run/next/)** is our Rust rewrite in progress on the
 [`rust` branch](https://github.com/sandwichfarm/nsyte/tree/rust). Try a `-rust` prerelease in a test
 project and [report differences](https://github.com/sandwichfarm/nsyte/issues/new) with your OS and
-`nsyte --version`. Read the [Next docs](https://nsyte.run/rust/docs/) before testing. Both channels
+`nsyte --version`. Read the [Next docs](https://nsyte.run/next/docs/) before testing. Both channels
 use the same nsite protocols.
 
 ## Key Features
