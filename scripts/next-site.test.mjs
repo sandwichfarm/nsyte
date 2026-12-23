@@ -36,6 +36,12 @@ test("exact Next release links work without executing client code", () => {
   assert.deepEqual(links, [...downloads.map(({ file }) => `${url}/${file}`), `${url}/SHA256SUMS`]);
 });
 
+test("the docs wordmark uses a lowercase superscript in the hero and navigation", () => {
+  const html = read("docs/index.html");
+  assert.match(html, /<h1 id="docs-landing-title">nsyte<sup> next<\/sup><\/h1>/);
+  assert.match(html.split("</header>")[0], /nsyte<sup> next<\/sup>/);
+});
+
 test("all Next pages discourage indexing, including the 404 and directory aliases", () => {
   for (
     const required of [

@@ -60,6 +60,7 @@ export default defineConfig({
     ],
   ],
   themeConfig: {
+    siteTitle: "nsyte<sup> next</sup>",
     nav: [
       { text: "Download Next", link: "https://nsyte.run/rust/" },
       { text: "Install", link: "/installation" },

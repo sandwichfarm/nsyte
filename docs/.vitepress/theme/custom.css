@@ -92,6 +92,18 @@ body {
   margin-right: 0.45rem;
 }
 
+.VPNavBarTitle .title sup,
+.docs-landing h1 sup {
+  color: #85858f;
+  font-weight: 500;
+  line-height: 0;
+}
+
+.VPNavBarTitle .title sup {
+  font-size: 0.6875rem;
+  vertical-align: 0.48em;
+}
+
 .VPNavBarMenuLink {
   color: var(--cyber-text-secondary);
   font-size: 14px;
@@ -362,6 +374,11 @@ body {
   content: ">";
   font-family: var(--cyber-font-mono);
   margin-right: 0.18em;
+}
+
+.docs-landing h1 sup {
+  font-size: max(0.875rem, 0.33em);
+  vertical-align: 1.35em;
 }
 
 .docs-landing-tagline {

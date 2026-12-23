@@ -31,7 +31,7 @@ const sections = [
       <div class="docs-landing-grid" aria-hidden="true"></div>
       <div class="docs-landing-inner">
         <p class="docs-landing-kicker">Preview documentation</p>
-        <h1 id="docs-landing-title">nsyte Next</h1>
+        <h1 id="docs-landing-title">nsyte<sup> next</sup></h1>
         <p class="docs-landing-tagline">
           Test the Rust rewrite alongside Stable. Use a separate project and test credentials.
         </p>
