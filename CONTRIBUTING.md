@@ -99,6 +99,13 @@ deno task site:build
 node --test scripts/next-site.test.mjs
 ```
 
+## Mac builds
+
+Pull requests run on GitHub-hosted machines. No contributor needs to register a runner or approve a
+deployment. A maintainer can opt into
+[owner-approved Apple Silicon builds](RELEASE.md#owner-approved-apple-silicon-builds) for the
+release after merge. Keep the public workflows independent of the private runner group.
+
 ## Submitting changes
 
 1. Add a changeset. Use `npx @changesets/cli` for user-facing behavior or
