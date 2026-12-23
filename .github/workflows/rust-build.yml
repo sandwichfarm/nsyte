@@ -21,7 +21,7 @@ jobs:
             asset: nsyte-linux
             extension: ""
           - name: macos-intel
-            runner: macos-15-intel
+            runner: macos-26-intel
             target: x86_64-apple-darwin
             asset: nsyte-macos-x64
             extension: ""
