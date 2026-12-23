@@ -1,0 +1,42 @@
+{
+  "relays": ["ws://127.0.0.1:3101", "ws://127.0.0.1:3102"],
+  "servers": ["http://127.0.0.1:3201", "http://127.0.0.1:3202"],
+  "title": "Café & Co.",
+  "description": "A \"small\" site",
+  "source": "https://example.test/acme/app",
+  "publishAppHandler": true,
+  "appHandler": {
+    "id": "reader_v2",
+    "kinds": [1, 30023],
+    "name": "Read me",
+    "description": "Notes & \"more\"",
+    "icon": "https://example.test/logo.svg",
+    "platforms": {
+      "web": {
+        "patterns": [
+          {
+            "url": "https://example.test/e/<bech32>",
+            "entities": ["nevent", "note"]
+          },
+          {
+            "url": "https://example.test/<bech32>"
+          }
+        ]
+      },
+      "ios": "reader://",
+      "android": "io.test.reader",
+      "macos": "reader.app",
+      "windows": "app.exe",
+      "linux": "reader"
+    }
+  },
+  "profile": {
+    "display_name": "Résumé",
+    "name": "rs",
+    "about": "A line.\nAnother."
+  },
+  "publishProfile": true,
+  "publishRelayList": true,
+  "publishServerList": true,
+  "fallback": "index.html"
+}

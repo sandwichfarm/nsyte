@@ -1,0 +1,7 @@
+01 |[DRY RUN] Event Inspector
+02 |────────────────────────────────────────────────────────────
+03 |3 event(s) would be published:
+05 |▸ Site Manifest (kind 15128) (7 tags)
+06 |  Relay List (kind 10002) (1 tags)
+07 |  Server List (kind 10063) (1 tags)
+31 |↑↓ navigate  Enter select  q quit

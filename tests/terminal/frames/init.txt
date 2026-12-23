@@ -1,0 +1,14 @@
+02 |                             dP
+03 |                             88
+04 |88d888b. .d8888b. dP    dP d8888P .d8888b.
+05 |88'  `88 Y8ooooo. 88    88   88   88ooood8
+06 |88    88       88 88.  .88   88   88.  ...
+07 |dP    dP `88888P' `8888P88   dP   `88888P'
+08 |                       .88
+09 |                   d8888P
+11 |No existing project configuration found. Setting up a new one:
+12 |Welcome to nsyte setup!
+13 |? How would you like to manage your nostr key?
+14 |❯ Generate a new private key
+15 |  Use an existing private key
+16 |  Connect to an NSEC bunker

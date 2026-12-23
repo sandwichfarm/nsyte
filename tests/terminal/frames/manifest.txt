@@ -1,0 +1,12 @@
+01 |[DRY RUN] Site Manifest (kind 15128)
+02 |────────────────────────────────────────────────────────────
+03 |Kind: 15128  |  Tags: 7  |  Content: (empty)
+05 |▸ ▾ path (2 file hashes)
+06 |    /index.html → 944636d0...13c8252d
+07 |    /style.css → e9c0a3cb...91d80258
+08 |  ▸ server (1 server)
+09 |  ▸ relay (1 relay)
+10 |  ▸ title (1)
+11 |  ▸ description (1)
+12 |  ▸ client (1)
+31 |↑↓ navigate  Enter expand/collapse  e expand all  c collapse all  Esc back  q quit

@@ -1,0 +1,126 @@
+{
+  "root": {
+    "app-handler-31990.json": {
+      "kind": 31990,
+      "created_at": 0,
+      "tags": [
+        ["d", "reader_v2"],
+        ["client", "nsyte"],
+        ["k", "1"],
+        ["k", "30023"],
+        ["web", "https://example.test/e/<bech32>", "nevent"],
+        ["web", "https://example.test/e/<bech32>", "note"],
+        ["web", "https://example.test/<bech32>"],
+        ["android", "io.test.reader"],
+        ["ios", "reader://"],
+        ["macos", "reader.app"],
+        ["windows", "app.exe"],
+        ["linux", "reader"]
+      ],
+      "content": "{\"name\":\"Read me\",\"about\":\"Notes & \\\"more\\\"\",\"picture\":\"https://example.test/logo.svg\"}"
+    },
+    "manifest-15128.json": {
+      "kind": 15128,
+      "created_at": 0,
+      "tags": [
+        [
+          "path",
+          "/.well-known/nostr.json",
+          "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        ],
+        ["path", "/image.png", "d44c4eee8f72efac76c1f294e7260408825c8dad42adaaf6e9bee7e7ef4c7de3"],
+        ["path", "/index.html", "60e59c24f5824e03fb452ec5edf5d457d3283cc62fbc31b62460d627ea30655d"],
+        ["path", "/js/app.js", "dec9932ac327157f62d0e1829b89ffec6004cee770091de4881bde37c8d55009"],
+        ["path", "/keep.bak", "f660a7996deacfbc7560e4240054a8ad82eb02fe25a95064257e07084bcacb85"],
+        ["path", "/404.html", "60e59c24f5824e03fb452ec5edf5d457d3283cc62fbc31b62460d627ea30655d"],
+        ["server", "http://127.0.0.1:3201"],
+        ["server", "http://127.0.0.1:3202"],
+        ["relay", "ws://127.0.0.1:3101"],
+        ["relay", "ws://127.0.0.1:3102"],
+        ["title", "Café & Co."],
+        ["description", "A \"small\" site"],
+        ["source", "https://example.test/acme/app"],
+        ["client", "nsyte"]
+      ],
+      "content": ""
+    },
+    "profile-0.json": {
+      "kind": 0,
+      "created_at": 0,
+      "tags": [],
+      "content": "{\"display_name\":\"Résumé\",\"name\":\"rs\",\"about\":\"A line.\\nAnother.\"}"
+    },
+    "relay-list-10002.json": {
+      "kind": 10002,
+      "created_at": 0,
+      "tags": [
+        ["r", "ws://127.0.0.1:3101", "write"],
+        ["r", "ws://127.0.0.1:3102", "write"]
+      ],
+      "content": ""
+    },
+    "server-list-10063.json": {
+      "kind": 10063,
+      "created_at": 0,
+      "tags": [
+        ["server", "http://127.0.0.1:3201"],
+        ["server", "http://127.0.0.1:3202"]
+      ],
+      "content": ""
+    }
+  },
+  "named": {
+    "app-handler-31990.json": {
+      "kind": 31990,
+      "created_at": 0,
+      "tags": [
+        ["d", "test-7"],
+        ["client", "nsyte"],
+        ["k", "0"],
+        ["k", "42"]
+      ],
+      "content": ""
+    },
+    "manifest-35128.json": {
+      "kind": 35128,
+      "created_at": 0,
+      "tags": [
+        ["d", "test-7"],
+        ["path", "/index.html", "60e59c24f5824e03fb452ec5edf5d457d3283cc62fbc31b62460d627ea30655d"],
+        ["path", "/404.html", "60e59c24f5824e03fb452ec5edf5d457d3283cc62fbc31b62460d627ea30655d"],
+        ["server", "http://127.0.0.1:3201"],
+        ["relay", "ws://127.0.0.1:3101/"],
+        ["client", "nsyte"]
+      ],
+      "content": ""
+    }
+  },
+  "missingFallback": {
+    "app-handler-31990.json": {
+      "kind": 31990,
+      "created_at": 0,
+      "tags": [
+        ["d", "second"],
+        ["client", "nsyte"],
+        ["k", "42"],
+        ["k", "-5"],
+        ["k", "100000000"]
+      ],
+      "content": ""
+    },
+    "manifest-35128.json": {
+      "kind": 35128,
+      "created_at": 0,
+      "tags": [
+        ["d", "second"],
+        ["path", "/index.html", "60e59c24f5824e03fb452ec5edf5d457d3283cc62fbc31b62460d627ea30655d"],
+        ["server", "http://127.0.0.1:3101"],
+        ["server", "http://127.0.0.1:3101"],
+        ["relay", "ws://127.0.0.1:3101"],
+        ["title", "Other"],
+        ["client", "nsyte"]
+      ],
+      "content": ""
+    }
+  }
+}

@@ -1,42 +1,61 @@
 # Testing in nsyte
 
-This directory contains all tests for the nsyte project. Tests are organized using Deno's testing
-framework.
+## Native CLI
 
-## Test Structure
-
-- **Unit Tests**: Located in `tests/unit/` - These test individual components of the application in
-  isolation.
-- **Integration Tests**: Located in `tests/integration/` - These test how components work together.
-
-## Running Tests
-
-To run all tests:
+Run these commands from the repository root with stable Rust and Cargo. Unit tests live beside their
+implementation in `rust/`. Integration tests use Rust files at the top level of `tests/`.
 
 ```bash
-deno task test
+cargo test --locked
+cargo test --locked --lib
+cargo test --locked --lib manifest::
+cargo test --locked --test parity
+cargo test --locked --test offline
+cargo test --locked --test documentation
+cargo test --locked --test network
+cargo test --locked --test terminal
 ```
 
-Or to run specific tests:
+The `parity` and `offline` suites compare the native CLI with fixtures captured from the TypeScript
+reference. They run without Deno. Check help, aliases, exit codes, stdout, stderr and preview files
+independently when updating fixtures. The `documentation` suite checks the command pages against the
+native CLI, loads complete configuration examples and checks installer snippets.
+
+The `network` suite uses local relay and Blossom fixtures. The `terminal` suite drives the
+executable through a pseudoterminal. Exercise both terminal and redirected output for interactive
+changes.
+
+Run `deno task test:packaging` for the installer and release scripts.
+
+For Rust coverage, install `cargo-llvm-cov` and the `llvm-tools-preview` Rust component. Run
+`deno task coverage` to write `test-output/coverage.lcov` and print the summary. Use
+`deno task coverage:report` to regenerate the coverage badges as well.
+
+CI requires all instrumented native lines and functions to run. Check the same thresholds locally
+after a coverage run with
+`cargo llvm-cov report --fail-uncovered-lines 0 --fail-uncovered-functions 0`. LLVM reports region
+coverage separately. Stable Rust does not currently emit branch counts for this build, so the branch
+badge shows `N/A`.
+
+Use temporary working directories and test credentials. For local network fixtures, supply explicit
+relay and server arguments or a temporary project config. The native CLI also accepts
+comma-separated `NSYTE_DISCOVERY_RELAYS`, `NSYTE_BROADCAST_RELAYS` and `NSYTE_DEFAULT_SERVERS`. Set
+a list to an empty string to disable those built-in defaults. Explicit URLs from the config, flags
+or test data still apply.
+
+## TypeScript reference
+
+Deno 2.x runs the JSR CLI tests in `tests/unit/` and `tests/integration/`. Name new files
+`*_test.ts` and mock external dependencies.
 
 ```bash
-deno test tests/unit/specific_test.ts
+deno task test:deno
+deno task test:unit:deno
+deno task test:integration:deno
+deno test --allow-all --no-check tests/unit/logger_test.ts
+deno task coverage:deno
 ```
 
-## Test Guidelines
-
-1. All tests should be placed in the `tests/` directory, not within the source code.
-2. Unit tests should have the naming convention `*_test.ts`.
-3. Tests should follow the structure of using `describe()` and `it()` for better organization.
-4. Use mocks for external dependencies to ensure tests are reliable and fast.
-
-## Test Organization
-
-The test directory structure follows the package structure in src, but within the tests directory.
-For example, tests for `src/lib/secrets/mod.ts` should be in `tests/unit/secrets_test.ts` or
-similar.
-
-## Current Test Status
-
-All tests should be passing. If you encounter failing tests, please fix the issue before submitting
-a PR.
+Run `deno task check-doc-drift` when changing command names, flags, environment variables,
+configuration schema, documentation or agent skills. This checks the TypeScript declarations against
+the docs and skills. Run the native parity suite as well when the CLI changes.

@@ -1,0 +1,653 @@
+@@ nsyte
+
+Usage:   nsyte
+Version: {version}
+
+Description:
+
+  Publish your site to nostr and blossom servers
+
+Options:
+
+  -h, --help                  - Show this help.
+  -V, --version               - Show the version number for this program.
+  -c, --config   <path>       - Path to config file (default: .nsite/config.json)
+  --created-at   <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+Commands:
+
+  init                                             - Initialize a new nsyte project
+  deploy, upload, dpl  <folder>                    - Deploy files from a directory
+  list, ls             [path]                      - List files from a site manifest. Optionally filter by path.
+  status               [path]                      - Show relay, server, and manifest history details for a site.
+  snapshot                                         - Create an immutable snapshot event for the current root or named site.
+  sites                                            - List all root and named sites published by a pubkey, showing titles,
+                                                     descriptions, and update times.
+  browse                                           - Interactive TUI browser for files on the nostr network
+  download, dl                                     - Download files from the nostr network
+  get                  <remote-path>               - Download one file from a site manifest
+  ci                   [url]                       - Create an nbunksec string for CI/CD use (ephemeral, never stored to disk)
+  put                  <local-file> <remote-path>  - Upload one file and update an existing site manifest
+  run, rn              [npub]                      - Run a local resolver server that serves nsites
+  serve, srv                                       - Build and serve your local nsite files
+  delete, purge, prg                               - Selectively delete nsite events from relays and optionally blobs from servers
+  undeploy                                         - Completely remove a deployed site: delete all blobs from blossom servers and
+                                                     remove the site manifest from relays
+  validate, val                                    - Validate nsyte configuration file
+  debug                [npub]                      - Debug an nsite by checking relays, blossom servers, and event kinds
+  announce, annc                                   - Publish app handlers to Nostr
+  config                                           - Interactive configuration editor for nsyte project settings
+  bunker                                           - Manage NIP-46 bunker connections and nbunks
+  scan                 [folder]                    - Scan directory for secrets before deploying
+
+@@ nsyte init
+
+Usage:   nsyte init
+Version: {version}
+
+Description:
+
+  Initialize a new nsyte project
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte deploy
+
+Usage:   nsyte deploy <folder>
+Version: {version}
+
+Description:
+
+  Deploy files from a directory
+
+Options:
+
+  -h, --help                           - Show this help.
+  -c, --config            <path>       - Path to config file (default: .nsite/config.json)
+  --created-at            <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -f, --force                          - Force re-upload all files, bypassing server preflight checks.                    (Default: false)
+  -s, --servers           <servers>    - The blossom servers to use (comma separated).
+  -r, --relays            <relays>     - The nostr relays to use (comma separated).
+  --sec                   <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                         64-char hex).
+  --prompt-sec                         - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                         via --sec (keeps it out of shell history).
+  --sync                               - Check all servers and upload missing blobs.                                      (Default: false)
+  --use-fallback-relays                - Include default nsyte relays in addition to configured relays when               (Default: false)
+                                         fetching/publishing.
+  --use-fallback-servers               - Include default blossom servers in addition to configured servers.               (Default: false)
+  --use-fallbacks                      - Enable both fallback relays and servers (same as enabling both fallback flags).  (Default: false)
+  -v, --verbose                        - Verbose output.                                                                  (Default: false)
+  -c, --concurrency       <number>     - Number of parallel uploads.                                                      (Default: 4)
+  --publish-app-handler                - Publish NIP-89 app handler announcement (Kind 31990).                            (Default: false)
+  --handler-kinds         <kinds>      - Event kinds this nsite can handle (comma separated).
+  --publish-profile                    - Publish profile metadata (Kind 0) - root sites only.                             (Default: false)
+  --publish-relay-list                 - Publish relay list (Kind 10002) - root sites only.                               (Default: false)
+  --publish-server-list                - Publish Blossom server list (Kind 10063) - root sites only.                      (Default: false)
+  --fallback              <file>       - An HTML file to reference as 404.html (creates path mapping with same hash)
+  -d, --name              <name>       - The site identifier for named sites (kind 35128). If not provided, deploys root
+                                         site (kind 15128).
+  --no-config                          - Ignore config file and use only CLI arguments.                                   (Default: false)
+  -i, --non-interactive                - Run in non-interactive mode                                                      (Default: false)
+  --dry-run                            - Preview what would be deployed without uploading or publishing.                  (Default: false)
+  --dry-run-output        <dir>        - Output directory for dry-run event previews (default:
+                                         /tmp/nsyte-dry-run-{timestamp}/).
+  --dry-run-show-kinds    <kinds>      - Also print events of these kinds to stdout (comma-separated kind numbers, e.g.
+                                         '35128,31990').
+  --skip-secrets-scan                  - Skip the pre-deploy secrets scan.                                                (Default: false)
+  --scan-level            <level>      - Secrets scan sensitivity level (low, medium, high).                              (Default: "medium")
+
+@@ nsyte list
+
+Usage:   nsyte list [path]
+Version: {version}
+
+Description:
+
+  List files from a site manifest. Optionally filter by path.
+
+Options:
+
+  -h, --help                          - Show this help.
+  -c, --config           <path>       - Path to config file (default: .nsite/config.json)
+  --created-at           <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays           <relays>     - The nostr relays to use (comma separated).
+  --sec                  <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                        64-char hex).
+  --prompt-sec                        - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                        via --sec (keeps it out of shell history).
+  -p, --pubkey           <npub>       - The public key to list files for (npub, hex, or NIP-05 identifier like
+                                        name@domain.com).
+  -d, --name             <name>       - The site identifier for named sites (kind 35128). If not provided, lists root
+                                        site (kind 15128).
+  --use-fallback-relays               - Include default nsyte relays in addition to configured/user relays.
+  --use-fallbacks                     - Enable all fallbacks (currently only relays for this command).
+
+@@ nsyte status
+
+Usage:   nsyte status [path]
+Version: {version}
+
+Description:
+
+  Show relay, server, and manifest history details for a site.
+
+Options:
+
+  -h, --help                          - Show this help.
+  -c, --config           <path>       - Path to config file (default: .nsite/config.json)
+  --created-at           <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays           <relays>     - The nostr relays to use (comma separated).
+  --sec                  <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                        64-char hex).
+  --prompt-sec                        - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                        via --sec (keeps it out of shell history).
+  -p, --pubkey           <npub>       - The public key to inspect (npub, hex, or NIP-05 identifier like
+                                        name@domain.com).
+  -d, --name             <name>       - The site identifier for named sites (kind 35128). If not provided, inspects root
+                                        site (kind 15128).
+  --no-config                         - Ignore config file and use only CLI arguments.                                    (Default: false)
+  --full                              - Show the full file list instead of the per-server file summary.                   (Default: false)
+  --use-fallback-relays               - Include default nsyte relays in addition to configured/user relays.
+  --use-fallbacks                     - Enable all fallbacks (currently only relays for this command).
+
+@@ nsyte snapshot
+
+Usage:   nsyte snapshot
+Version: {version}
+
+Description:
+
+  Create an immutable snapshot event for the current root or named site.
+
+Options:
+
+  -h, --help                            - Show this help.
+  -c, --config           <path>         - Path to config file (default: .nsite/config.json)
+  --created-at           <timestamp>    - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays           <relays>       - The nostr relays to use (comma separated).
+  --sec                  <secret>       - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                          64-char hex).
+  --prompt-sec                          - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                          via --sec (keeps it out of shell history).
+  -d, --name             <name>         - The site identifier for named sites (kind 35128). If not provided, snapshots the
+                                          root site (kind 15128).
+  --title                <title>        - Title for this snapshot. Defaults to the source manifest's title.
+  --no-title                            - Omit the title inherited from the source manifest.
+  --description          <description>  - Description for this snapshot. Defaults to the source manifest's description.
+  --no-description                      - Omit the description inherited from the source manifest.
+  --dry-run                             - Preview the snapshot event without signing or publishing it.
+  --dry-run-output       <dir>          - Directory to write dry-run event JSON files.
+  --dry-run-show-kinds   <kinds>        - Also print events of these kinds to stdout (comma-separated kind numbers).
+  --no-config                           - Ignore config file and use only CLI arguments.                                    (Default: false)
+  --use-fallback-relays                 - Include default nsyte relays in addition to configured relays.
+  --use-fallbacks                       - Enable all fallbacks (currently only relays for this command).
+
+@@ nsyte sites
+
+Usage:   nsyte sites
+Version: {version}
+
+Description:
+
+  List all root and named sites published by a pubkey, showing titles, descriptions, and update times.
+
+Options:
+
+  -h, --help                          - Show this help.
+  -c, --config           <path>       - Path to config file (default: .nsite/config.json)
+  --created-at           <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays           <relays>     - The nostr relays to use (comma separated).
+  --sec                  <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                        64-char hex).
+  --prompt-sec                        - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                        via --sec (keeps it out of shell history).
+  -p, --pubkey           <npub>       - The public key to list sites for (npub, hex, or NIP-05 identifier like
+                                        name@domain.com).
+  --use-fallback-relays               - Include default nsyte relays in addition to configured/user relays.
+  --use-fallbacks                     - Enable all fallbacks (currently only relays for this command).
+
+@@ nsyte browse
+
+Usage:   nsyte browse
+Version: {version}
+
+Description:
+
+  Interactive TUI browser for files on the nostr network
+
+Options:
+
+  -h, --help                          - Show this help.
+  -c, --config           <path>       - Path to config file (default: .nsite/config.json)
+  --created-at           <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays           <relays>     - The nostr relays to use (comma separated).
+  --sec                  <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                        64-char hex).
+  --prompt-sec                        - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                        via --sec (keeps it out of shell history).
+  -p, --pubkey           <npub>       - The public key to list files for (npub, hex, or NIP-05 identifier like
+                                        name@domain.com).
+  --use-fallback-relays               - Include default nsyte relays in addition to configured/user relays.
+  --use-fallbacks                     - Enable all fallbacks (currently only relays for this command).
+
+@@ nsyte download
+
+Usage:   nsyte download
+Version: {version}
+
+Description:
+
+  Download files from the nostr network
+
+Options:
+
+  -h, --help                  - Show this help.
+  -c, --config   <path>       - Path to config file (default: .nsite/config.json)
+  --created-at   <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -o, --output   <dir>        - The output directory to save files to.                                          (Default: "./downloads")
+  -r, --relays   <relays>     - The nostr relays to use (comma separated).
+  -s, --servers  <servers>    - The blossom servers to use (comma separated).
+  --sec          <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                64-char hex).
+  --prompt-sec                - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                via --sec (keeps it out of shell history).
+  -p, --pubkey   <npub>       - The public key to download files from (npub, hex, or NIP-05 identifier like
+                                name@domain.com).
+  -d, --name     <name>       - The site identifier for named sites (kind 35128). If not provided, downloads
+                                from root site (kind 15128).
+  --overwrite                 - Overwrite existing files.                                                       (Default: false)
+  -v, --verbose               - Verbose output.                                                                 (Default: false)
+
+@@ nsyte get
+
+Usage:   nsyte get <remote-path>
+Version: {version}
+
+Description:
+
+  Download one file from a site manifest
+
+Options:
+
+  -h, --help                  - Show this help.
+  -c, --config   <path>       - Path to config file (default: .nsite/config.json)
+  --created-at   <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -o, --output   <file>       - Write the downloaded file to disk instead of stdout.
+  -r, --relays   <relays>     - The nostr relays to use (comma separated).
+  -s, --servers  <servers>    - The blossom servers to try first (comma separated).
+  -p, --pubkey   <npub>       - The public key to download from (npub, hex, or NIP-05 identifier like
+                                name@domain.com).
+  -d, --name     <name>       - The site identifier for named sites (kind 35128). If not provided, uses the root
+                                site (kind 15128).
+
+@@ nsyte ci
+
+Usage:   nsyte ci [url]
+Version: {version}
+
+Description:
+
+  Create an nbunksec string for CI/CD use (ephemeral, never stored to disk)
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte put
+
+Usage:   nsyte put <local-file> <remote-path>
+Version: {version}
+
+Description:
+
+  Upload one file and update an existing site manifest
+
+Options:
+
+  -h, --help                         - Show this help.
+  -c, --config          <path>       - Path to config file (default: .nsite/config.json)
+  --created-at          <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  --sec                 <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                       64-char hex).
+  --prompt-sec                       - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                       via --sec (keeps it out of shell history).
+  -n, --name            <name>       - The site identifier for named sites (kind 35128). If not provided, updates the
+                                       root site (kind 15128).
+  --dry-run                          - Preview the upload and manifest update without uploading or publishing.         (Default: false)
+  --dry-run-output      <dir>        - Directory to write dry-run event JSON files.
+  --dry-run-show-kinds  <kinds>      - Also print events of these kinds to stdout (comma-separated kind numbers).
+
+@@ nsyte run
+
+Usage:   nsyte run [npub]
+Version: {version}
+
+Description:
+
+  Run a local resolver server that serves nsites
+
+Options:
+
+  -h, --help                           - Show this help.
+  -c, --config            <path>       - Path to config file (default: .nsite/config.json)
+  --created-at            <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays            <relays>     - The nostr relays to use (comma separated).
+  -p, --port              <port>       - Port number for the resolver server.                                            (Default: 6798)
+  --sec                   <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                         64-char hex).
+  --prompt-sec                         - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                         via --sec (keeps it out of shell history).
+  -c, --cache-dir         <dir>        - Directory to cache downloaded files (default: /tmp/nsyte)
+  --no-cache                           - Disable file caching entirely
+  --use-fallback-relays                - Include default nsyte relays in addition to configured/user relays.
+  --use-fallback-servers               - Include default blossom servers in addition to configured/user servers.
+  --use-fallbacks                      - Enable both fallback relays and servers.
+  --no-open                            - Don't automatically open the browser
+
+@@ nsyte serve
+
+Usage:   nsyte serve
+Version: {version}
+
+Description:
+
+  Build and serve your local nsite files
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -p, --port    <port>       - Port number for the local server.                                              (Default: 8080)
+  -d, --dir     <dir>        - Directory to serve (defaults to current directory).                            (Default: ".")
+
+@@ nsyte delete
+
+Usage:   nsyte delete
+Version: {version}
+
+Description:
+
+  Selectively delete nsite events from relays and optionally blobs from servers
+
+Options:
+
+  -h, --help                         - Show this help.
+  -c, --config          <path>       - Path to config file (default: .nsite/config.json)
+  --created-at          <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays          <relays>     - The nostr relays to use (comma separated)
+  -s, --servers         <servers>    - The blossom servers to delete blobs from (comma separated)
+  --include-blobs                    - Also delete blobs from blossom servers                                           (Default: false)
+  --sec                 <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                       64-char hex).
+  --prompt-sec                       - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                       via --sec (keeps it out of shell history).
+  -d, --name            <name>       - The site identifier for named sites (kind 35128). If not provided, deletes root
+                                       site (kind 15128).
+  --dry-run                          - Preview delete events without publishing or deleting blobs.                      (Default: false)
+  --dry-run-output      <dir>        - Directory to write dry-run event JSON files.
+  --dry-run-show-kinds  <kinds>      - Also print events of these kinds to stdout (comma-separated kind numbers).
+  -y, --yes                          - Skip confirmation prompts                                                        (Default: false)
+
+@@ nsyte undeploy
+
+Usage:   nsyte undeploy
+Version: {version}
+
+Description:
+
+  Completely remove a deployed site: delete all blobs from blossom servers and remove the site manifest from relays
+
+Options:
+
+  -h, --help                         - Show this help.
+  -c, --config          <path>       - Path to config file (default: .nsite/config.json)
+  --created-at          <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays          <relays>     - The nostr relays to use (comma separated)
+  -s, --servers         <servers>    - The blossom servers to delete blobs from (comma separated)
+  --sec                 <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                       64-char hex).
+  --prompt-sec                       - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                       via --sec (keeps it out of shell history).
+  -d, --name            <name>       - The site identifier for named sites (kind 35128). If not provided, undeploys
+                                       root site (kind 15128).
+  --dry-run                          - Preview undeploy events without publishing or deleting blobs.                   (Default: false)
+  --dry-run-output      <dir>        - Directory to write dry-run event JSON files.
+  --dry-run-show-kinds  <kinds>      - Also print events of these kinds to stdout (comma-separated kind numbers).
+  -y, --yes                          - Skip confirmation prompts                                                       (Default: false)
+
+@@ nsyte validate
+
+Usage:   nsyte validate
+Version: {version}
+
+Description:
+
+  Validate nsyte configuration file
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -f, --file    <path>       - Path to config file (default: .nsite/config.json)
+  -s, --schema               - Show the JSON schema location                                                  (Default: false)
+
+@@ nsyte debug
+
+Usage:   nsyte debug [npub]
+Version: {version}
+
+Description:
+
+  Debug an nsite by checking relays, blossom servers, and event kinds
+
+Options:
+
+  -h, --help                  - Show this help.
+  -c, --config   <path>       - Path to config file (default: .nsite/config.json)
+  --created-at   <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -r, --relays   <relays>     - Comma-separated list of relay URLs
+  -v, --verbose               - Show detailed debug information                                                (Default: false)
+  --show-events               - Pretty print events (kind 0, 10002, server list, and index.html nsite event)   (Default: false)
+
+@@ nsyte announce
+
+Usage:   nsyte announce
+Version: {version}
+
+Description:
+
+  Publish app handlers to Nostr
+
+Options:
+
+  -h, --help                                 - Show this help.
+  -c, --config                  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at                  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  --publish-app-handler                      - Publish app handler information (Kind 31990)
+  --publish-app-recommendation               - Publish app recommendation (Kind 31989)
+  --all                                      - Publish all available data
+  --sec                         <secret>     - Secret for signing (auto-detects format: nsec, nbunksec, bunker:// URL, or
+                                               64-char hex).
+  --prompt-sec                               - Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it
+                                               via --sec (keeps it out of shell history).
+  --dry-run                                  - Preview what would be announced without publishing.                             (Default: false)
+  --dry-run-output              <dir>        - Directory to write dry-run event JSON files.
+  --dry-run-show-kinds          <kinds>      - Also print events of these kinds to stdout (comma-separated kind numbers).
+
+@@ nsyte config
+
+Usage:   nsyte config
+Version: {version}
+
+Description:
+
+  Interactive configuration editor for nsyte project settings
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  -p, --path    <path>       - Path to config file (default: .nsite/config.json)
+
+@@ nsyte bunker
+
+Usage:   nsyte bunker
+Version: {version}
+
+Description:
+
+  Manage NIP-46 bunker connections and nbunks
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+Commands:
+
+  list                   - List all stored bunkers in the system
+  import   [nbunksec]    - Import a bunker from an nbunksec string
+  export   [pubkey]      - Export a bunker as an nbunksec string (hex, npub, nprofile, or NIP-05)
+  connect  [url]         - Connect to a bunker URL and store as nbunksec
+  use      [pubkey]      - Configure current project to use a bunker (hex, npub, nprofile, or NIP-05)
+  remove   [pubkey]      - Remove a bunker from storage (hex, npub, nprofile, or NIP-05)
+  migrate  [pubkeys...]  - Rebuild index for existing keychain bunkers (hex, npub, nprofile, or NIP-05)
+
+@@ nsyte scan
+
+Usage:   nsyte scan [folder]
+Version: {version}
+
+Description:
+
+  Scan directory for secrets before deploying
+
+Options:
+
+  -h, --help                  - Show this help.
+  -c, --config   <path>       - Path to config file (default: .nsite/config.json)
+  --created-at   <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  --scan-level   <level>      - Scan sensitivity level (low, medium, high)                                     (Default: "medium")
+  -q, --quiet                 - Show the summary only, without the list of findings                            (Default: false)
+  -v, --verbose               - List every finding, with all the places each one appears                       (Default: false)
+
+@@ nsyte bunker list
+
+Usage:   nsyte bunker list
+Version: {version}
+
+Description:
+
+  List all stored bunkers in the system
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte bunker import
+
+Usage:   nsyte bunker import [nbunksec]
+Version: {version}
+
+Description:
+
+  Import a bunker from an nbunksec string
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte bunker export
+
+Usage:   nsyte bunker export [pubkey]
+Version: {version}
+
+Description:
+
+  Export a bunker as an nbunksec string (hex, npub, nprofile, or NIP-05)
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte bunker connect
+
+Usage:   nsyte bunker connect [url]
+Version: {version}
+
+Description:
+
+  Connect to a bunker URL and store as nbunksec
+
+Options:
+
+  -h, --help                              - Show this help.
+  -c, --config               <path>       - Path to config file (default: .nsite/config.json)
+  --created-at               <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+  --pubkey                   <pubkey>     - Bunker public key
+  --relay                    <relay>      - Relay URL(s), comma separated (defaults to wss://)
+  --secret                   <secret>     - Connection secret
+  --persist                               - Store the nbunksec (default behavior)                                          (Default: true)
+  --force-encrypted-storage               - Force use of encrypted file storage instead of OS keychain                     (Default: false)
+
+@@ nsyte bunker use
+
+Usage:   nsyte bunker use [pubkey]
+Version: {version}
+
+Description:
+
+  Configure current project to use a bunker (hex, npub, nprofile, or NIP-05)
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte bunker remove
+
+Usage:   nsyte bunker remove [pubkey]
+Version: {version}
+
+Description:
+
+  Remove a bunker from storage (hex, npub, nprofile, or NIP-05)
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
+
+@@ nsyte bunker migrate
+
+Usage:   nsyte bunker migrate [pubkeys...]
+Version: {version}
+
+Description:
+
+  Rebuild index for existing keychain bunkers (hex, npub, nprofile, or NIP-05)
+
+Options:
+
+  -h, --help                 - Show this help.
+  -c, --config  <path>       - Path to config file (default: .nsite/config.json)
+  --created-at  <timestamp>  - Override created_at on nostr events (Unix epoch seconds or ISO 8601 datetime)
