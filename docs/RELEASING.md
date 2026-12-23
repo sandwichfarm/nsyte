@@ -21,9 +21,12 @@ the installer and package templates.
 | macOS Apple Silicon | `nsyte-macos-arm64` |
 | Windows x86-64      | `nsyte-windows.exe` |
 
-The workflow also writes versioned and compressed variants. If UPX fails or the
-result cannot run, the compressed name contains the regular binary. The separate
-JSR job publishes the Deno CLI from `src/cli.ts`. Check the shared version
+The workflow also writes versioned and compressed variants. Keep the existing
+macOS compressed filenames as copies of the native executable. Forcing UPX on
+Mach-O files can prevent them from starting. On Linux and Windows, if UPX fails
+or the result cannot run, the compressed name contains the regular binary.
+
+The separate JSR job publishes the Deno CLI from `src/cli.ts`. Check the shared version
 locally with `deno task version --check` and test the JSR package from a clean
 checkout with `deno publish --dry-run`.
 

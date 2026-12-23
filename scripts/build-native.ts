@@ -38,11 +38,31 @@ async function checkGlibc(executable: string): Promise<void> {
   );
 }
 
-const platform = Deno.args[0] ?? "host";
+const compress = Deno.args[0] === "--compress";
+const platform = Deno.args[compress ? 1 : 0] ?? "host";
 if (!Object.hasOwn(targets, platform)) {
   throw new Error(`Unknown platform "${platform}". Expected ${Object.keys(targets).join(", ")}.`);
 }
 const { triple, name } = targets[platform as keyof typeof targets];
+if (compress) {
+  const windows = triple ? triple.includes("-windows-") : Deno.build.os === "windows";
+  const macos = triple ? triple.endsWith("-apple-darwin") : Deno.build.os === "darwin";
+  const ext = windows ? ".exe" : "";
+  const output = `dist/${name}-compressed${ext}`;
+  await Deno.copyFile(`dist/${name}${ext}`, output);
+  if (macos) {
+    // Keep the historical filename without forcing unsupported Mach-O packing.
+    console.log(`Using the native macOS executable for ${output}`);
+    Deno.exit(0);
+  }
+  const result = await new Deno.Command("upx", {
+    args: ["--best", "--lzma", output],
+    stdout: "inherit",
+    stderr: "inherit",
+  }).output();
+  Deno.exit(result.code);
+}
+
 const build = await new Deno.Command("cargo", {
   args: [
     platform === "linux-portable" ? "zigbuild" : "build",

@@ -128,6 +128,10 @@ page. The file names also work with the `releases/latest/download/` URL.
 | macOS Apple Silicon | `nsyte-macos-arm64` |
 | Windows x86-64      | `nsyte-windows.exe` |
 
+The installer accepts `--compressed` on all platforms. Linux and Windows offer smaller downloads
+when the compressed executable passes its startup check. The macOS download names both serve the
+standard executable because forcing UPX compression can prevent the CLI from starting.
+
 **Linux/macOS Manual Installation**
 
 1. Run the command for your platform.

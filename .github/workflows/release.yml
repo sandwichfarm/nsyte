@@ -147,7 +147,8 @@ jobs:
           - macOS (Apple Silicon): $(asset_size "nsyte-macos-arm64-compressed-${{ env.VERSION }}")
           - Windows: $(asset_size "nsyte-windows-compressed-${{ env.VERSION }}.exe")
 
-          If UPX is unavailable, the compressed asset contains a copy of the standard executable.
+          On macOS, the compressed asset names contain the standard executable.
+          Linux and Windows also use the standard file if UPX fails or its output cannot run.
           EOF
 
       - name: Set up Deno
@@ -172,7 +173,8 @@ jobs:
           ### Download Options
 
           The standard downloads are native Rust executables. They run without Deno.
-          The compressed downloads use UPX where supported. See `size-report.md` for sizes.
+          On Linux and Windows, compressed downloads use UPX where supported.
+          On macOS both download names give you the same executable. See `size-report.md` for sizes.
 
           ### Installation
 
@@ -191,22 +193,12 @@ jobs:
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-arm64-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
-
-          # Or compressed version (smaller download)
-          curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-arm64-compressed-${{ env.VERSION }} -o nsyte
-          chmod +x nsyte
-          sudo mv nsyte /usr/local/bin/
           ```
 
           #### macOS (Intel / Rosetta)
           ```bash
           # Download and make executable
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-x64-${{ env.VERSION }} -o nsyte
-          chmod +x nsyte
-          sudo mv nsyte /usr/local/bin/
-
-          # Or compressed version (smaller download)
-          curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-macos-x64-compressed-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
           ```
@@ -218,7 +210,7 @@ jobs:
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
 
-          # Or compressed version (smaller download)
+          # Or the compressed download, where supported
           curl -L https://github.com/${{ github.repository }}/releases/download/v${{ env.VERSION }}/nsyte-linux-compressed-${{ env.VERSION }} -o nsyte
           chmod +x nsyte
           sudo mv nsyte /usr/local/bin/
@@ -243,10 +235,7 @@ jobs:
 
           ### ⚠️ Note on Compressed Binaries
 
-          Compressed binaries use UPX compression and may:
-          - Take longer to start
-          - Trigger antivirus warnings on Windows (false positives)
-          - Not work with macOS Gatekeeper without additional steps
+          Binaries compressed with UPX may take longer to start or trigger antivirus warnings on Windows.
 
           **If you experience any issues, please use the standard binaries.**
           INSTALL_NOTES

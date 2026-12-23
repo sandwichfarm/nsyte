@@ -118,6 +118,23 @@ deno task compile:all:production
 [[ "$(dist/nsyte-macos-arm64)" == aarch64-apple-darwin ]]
 [[ "$(dist/nsyte-windows.exe)" == x86_64-pc-windows-msvc ]]
 
+# Keep the two macOS compatibility assets runnable even with UPX installed.
+cat > stubs/upx <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$1 $2" == "--best --lzma" ]]
+echo "$3" >> upx.log
+STUB
+chmod +x stubs/upx
+deno task compress:all
+printf '%s\n' dist/nsyte-linux-compressed dist/nsyte-windows-compressed.exe | cmp - upx.log
+for arch in macos macos-arm64; do
+    cmp "dist/nsyte-$arch" "dist/nsyte-$arch-compressed"
+    [[ -x "dist/nsyte-$arch-compressed" ]]
+done
+deno task compress
+cmp dist/nsyte dist/nsyte-compressed
+
 build_portable_linux() {
     deno run --allow-run=cargo,readelf --allow-read --allow-write=dist scripts/build-native.ts linux-portable
 }
@@ -191,6 +208,10 @@ FAKE_OS=Darwin bash install.sh --force > log
 grep -Fq '/v1.2.3/nsyte-macos-x64' "$HOME/downloaded"
 FAKE_OS=Darwin FAKE_ARCH=arm64 bash install.sh --force > log
 grep -Fq '/v1.2.3/nsyte-macos-arm64' "$HOME/downloaded"
+FAKE_OS=Darwin bash install.sh --force --compressed > log
+grep -Fq '/v1.2.3/nsyte-macos-x64-compressed-1.2.3' "$HOME/downloaded"
+FAKE_OS=Darwin FAKE_ARCH=arm64 bash install.sh --force --compressed > log
+grep -Fq '/v1.2.3/nsyte-macos-arm64-compressed-1.2.3' "$HOME/downloaded"
 rm "$HOME/bin/nsyte"
 PATH="$HOME/other:$PATH" bash < install.sh > log
 grep -Fq "Keeping existing installation at $HOME/other/nsyte" log

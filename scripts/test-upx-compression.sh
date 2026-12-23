@@ -1,6 +1,7 @@
 #!/bin/bash
 
-# Script to test UPX compression locally on macOS
+# Manual compatibility experiment. Release builds keep the native macOS file.
+set -euo pipefail
 
 echo "🔧 Testing UPX compression on nsyte binary"
 echo ""
@@ -90,7 +91,4 @@ echo "Best + LZMA compressed:"
 time ./dist/nsyte-macos-upx-best-lzma --version > /dev/null 2>&1
 
 echo ""
-echo "✅ Test complete!"
-echo ""
-echo "Recommendation: The '--best --lzma' option provides the best compression"
-echo "while maintaining functionality. Use this in the GitHub Actions workflow."
+echo "All three UPX variants started on this Mac."

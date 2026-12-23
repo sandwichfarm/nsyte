@@ -122,6 +122,8 @@ jobs:
             cp "dist/$ASSET$EXT" "dist/$ASSET-compressed-$VERSION$EXT"
           fi
 
+      # Forcing UPX on Mach-O produces executables that can fail at launch.
+      # Keep the existing macOS download names backed by the tested native file.
       - name: Compress with UPX
         if: inputs.compress && runner.os != 'macOS'
         continue-on-error: true
@@ -131,17 +133,13 @@ jobs:
           args: --best --lzma
           strip: false
 
-      - name: Compress with UPX on macOS
-        if: inputs.compress && runner.os == 'macOS'
-        continue-on-error: true
-        run: |
-          brew install upx
-          upx --best --lzma --force-macos "dist/$ASSET-compressed-$VERSION"
-
       - name: Verify compressed executable or restore the native copy
         if: inputs.compress
         run: |
           compressed="dist/$ASSET-compressed-$VERSION$EXT"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            cmp "dist/$ASSET$EXT" "$compressed"
+          fi
           if ! "$compressed" --version | grep -F -- "$VERSION"; then
             echo "::warning::UPX output did not run. Shipping the standard executable under both names."
             cp "dist/$ASSET$EXT" "$compressed"
