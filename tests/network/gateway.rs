@@ -18,6 +18,11 @@ struct Server {
     stdout: JoinHandle<String>,
 }
 
+enum Shutdown {
+    Interrupt,
+    Terminate,
+}
+
 impl Server {
     async fn start(project: &Project, args: &[&str]) -> Self {
         // Port zero means "use the default" in both CLI commands. Reserve an
@@ -86,17 +91,19 @@ impl Server {
             .get(format!("http://127.0.0.1:{}{path}", self.port))
     }
 
-    async fn stop(self, signal: &str) -> String {
+    async fn stop(self, signal: Shutdown) -> String {
         drop(self.client);
         #[cfg(unix)]
-        assert!(
-            Command::new("kill")
-                .args([signal, &self.child.id().unwrap().to_string()])
-                .status()
-                .await
-                .unwrap()
-                .success()
-        );
+        {
+            use rustix::process::{Pid, Signal, kill_process};
+            // Minimal containers need not provide an external kill utility.
+            let pid = Pid::from_raw(self.child.id().unwrap() as i32).unwrap();
+            let signal = match signal {
+                Shutdown::Interrupt => Signal::INT,
+                Shutdown::Terminate => Signal::TERM,
+            };
+            kill_process(pid, signal).unwrap();
+        }
         #[cfg(not(unix))]
         let _ = signal;
         #[cfg(not(unix))]
@@ -148,7 +155,7 @@ async fn serve_handles_directory_errors_and_serves_content_from_the_requested_ro
             .status(),
         404
     );
-    let output = server.stop("-INT").await;
+    let output = server.stop(Shutdown::Interrupt).await;
     contains(
         &output,
         &[
@@ -198,7 +205,7 @@ async fn run_redirects_to_the_selected_site_and_serves_verified_blobs() {
     let cached: Value =
         serde_json::from_slice(&p.read(&format!("cache/{}/root/manifest.json", pubkey()))).unwrap();
     assert_eq!(cached, source);
-    let output = server.stop("-TERM").await;
+    let output = server.stop(Shutdown::Terminate).await;
     contains(
         &output,
         &[
@@ -245,7 +252,7 @@ async fn run_opens_the_loopback_url_via_an_isolated_browser_stub() {
             .unwrap()
             .contains("docs.localhost:")
     );
-    let output = server.stop("-TERM").await;
+    let output = server.stop(Shutdown::Terminate).await;
     contains(
         &output,
         &[

@@ -5,14 +5,17 @@ use std::{
     env,
     io::{Read, Write},
     path::Path,
-    sync::mpsc::{self, Receiver, RecvTimeoutError},
+    sync::{
+        Arc, Mutex,
+        mpsc::{self, Receiver, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant},
 };
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use unicode_width::UnicodeWidthStr;
-use vt100::{Color, Parser, Screen};
+use vt100::{Callbacks, Color, Parser, Screen};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
 pub const DOWN: &str = "\x1b[B";
@@ -22,10 +25,51 @@ pub const ENTER: &str = "\r";
 pub const BACKSPACE: &str = "\x7f";
 pub const CTRL_C: &str = "\x03";
 
+// portable-pty asks ConPTY to inherit the cursor. Windows can wait for both
+// these reports while attaching a child, before spawn_command has returned.
+// Use the VT parser so split reads and unrelated controls are harmless.
+#[derive(Default)]
+struct Startup {
+    replies: Vec<u8>,
+    complete: bool,
+}
+
+impl Callbacks for Startup {
+    fn unhandled_csi(
+        &mut self,
+        _: &mut Screen,
+        first: Option<u8>,
+        second: Option<u8>,
+        params: &[&[u16]],
+        command: char,
+    ) {
+        if self.complete || first.is_some() || second.is_some() {
+            return;
+        }
+        match (command, params) {
+            // The test always starts with an empty screen at the top left.
+            ('n', &[&[6]]) => self.replies.extend_from_slice(b"\x1b[1;1R"),
+            ('c', &[] | &[&[0]]) => {
+                self.replies.extend_from_slice(b"\x1b[?1;2c");
+                self.complete = true;
+            }
+            _ => {}
+        }
+    }
+}
+
+type Input = Arc<Mutex<Box<dyn Write + Send>>>;
+
+fn write_input(keys: &Input, bytes: &[u8]) -> std::io::Result<()> {
+    let mut keys = keys.lock().unwrap();
+    keys.write_all(bytes)?;
+    keys.flush()
+}
+
 pub struct Terminal {
     child: Box<dyn Child + Send + Sync>,
     master: Option<Box<dyn MasterPty + Send>>,
-    keys: Box<dyn Write + Send>,
+    keys: Input,
     output: Receiver<Vec<u8>>,
     parser: Parser,
     private: bool,
@@ -66,6 +110,7 @@ impl Terminal {
             "HOME",
             "USERPROFILE",
             "APPDATA",
+            "LOCALAPPDATA",
             "XDG_CONFIG_HOME",
             "TMPDIR",
             "TEMP",
@@ -87,16 +132,35 @@ impl Terminal {
         command.env("NSYTE_DEFAULT_SERVERS", "");
 
         let mut reader = pair.master.try_clone_reader().unwrap();
-        let keys = pair.master.take_writer().unwrap();
-        let child = pair.slave.spawn_command(command).unwrap();
-        drop(pair.slave);
+        let keys = Arc::new(Mutex::new(pair.master.take_writer().unwrap()));
+        let mut startup = cfg!(windows).then(|| {
+            (
+                Parser::new_with_callbacks(size.rows, size.cols, 0, Startup::default()),
+                Arc::clone(&keys),
+            )
+        });
         let (sender, output) = mpsc::channel();
+        // Drain output before launching the client and until after ConPTY
+        // closes. ClosePseudoConsole can block on a synchronous output pipe.
         thread::spawn(move || {
             let mut buffer = [0; 8192];
             loop {
                 match reader.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
+                        if let Some((parser, input)) = startup.as_mut() {
+                            parser.process(&buffer[..n]);
+                            let startup_state = parser.callbacks_mut();
+                            if !startup_state.replies.is_empty() {
+                                if write_input(input, &startup_state.replies).is_err() {
+                                    break;
+                                }
+                                startup_state.replies.clear();
+                            }
+                            if startup_state.complete || !parser.screen().contents().is_empty() {
+                                startup = None;
+                            }
+                        }
                         if sender.send(buffer[..n].to_vec()).is_err() {
                             break;
                         }
@@ -106,6 +170,8 @@ impl Terminal {
                 }
             }
         });
+        let child = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
         Self {
             child,
             master: Some(pair.master),
@@ -146,6 +212,7 @@ impl Terminal {
                 .enumerate()
                 .filter(|(_, row)| !row.trim_end().is_empty())
                 .map(|(row, text)| format!("{:02} |{}", row + 1, text.trim_end()));
+            // str::lines accepts LF and Git's Windows CRLF checkouts alike.
             actual.eq(reference.lines())
         });
     }
@@ -165,8 +232,7 @@ impl Terminal {
     }
 
     pub fn send(&mut self, keys: &str) {
-        self.keys.write_all(keys.as_bytes()).unwrap();
-        self.keys.flush().unwrap();
+        write_input(&self.keys, keys.as_bytes()).unwrap();
     }
 
     /// A password or raw-mode prompt can be flushed before the terminal mode
@@ -299,4 +365,16 @@ impl Drop for Terminal {
             let _ = self.child.wait();
         }
     }
+}
+
+#[test]
+fn conpty_startup_answers_fragmented_queries_before_the_application_screen() {
+    let mut parser = Parser::new_with_callbacks(1, 1, 0, Startup::default());
+    for byte in b"\x1b[6n\x1b[c\x1b[?9001h\x1b[?1004h" {
+        parser.process(&[*byte]);
+    }
+    assert!(parser.callbacks().complete);
+    assert_eq!(parser.callbacks().replies, b"\x1b[1;1R\x1b[?1;2c");
+    parser.process(b"\x1b[6n\x1b[0c");
+    assert_eq!(parser.callbacks().replies, b"\x1b[1;1R\x1b[?1;2c");
 }

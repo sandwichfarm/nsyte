@@ -2318,6 +2318,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rustic-applesauce",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

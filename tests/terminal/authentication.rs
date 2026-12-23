@@ -67,8 +67,9 @@ fn import_bunker_privately_then_select_it_and_decline_removal() {
     tty.expect("Enter the nbunksec string to import:");
     tty.send("invalid\r");
     tty.expect("Invalid nbunksec string");
+    tty.expect_line_ending("›");
     let (prefix, rest) = credential.split_at(12);
-    tty.send(prefix);
+    tty.send_unbuffered(prefix);
     tty.expect("************");
     assert!(!tty.screen().contents().contains(prefix));
     tty.send(rest);

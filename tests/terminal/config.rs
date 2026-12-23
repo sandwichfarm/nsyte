@@ -22,8 +22,10 @@ fn init_named_site_validates_input_and_saves_only_public_settings() {
     tty.resize(32, 132);
     tty.expect("wss://nostr.cercatrova.me");
     tty.send("relay.example.org\r\r");
-    tty.expect("Enter blossom server URL");
-    tty.send("missing-scheme\r");
+    // The section heading also starts with "Enter blossom server URL".
+    // Wait for the prompt itself, after raw mode has been enabled.
+    tty.expect("Enter blossom server URL:");
+    tty.send_unbuffered("missing-scheme\r");
     tty.expect("Invalid URL format");
     tty.send_unbuffered("https://blossom.example.org\r\r");
     let summary = tty.exit(0);
@@ -61,7 +63,7 @@ fn init_overwrites_invalid_configuration_only_after_confirmation() {
         "Enter site title",
         "Enter site description",
         "Enter relay URL",
-        "Enter blossom server URL",
+        "Enter blossom server URL:",
     ] {
         tty.expect(prompt);
         tty.send(ENTER);
@@ -92,7 +94,7 @@ fn init_generates_an_ephemeral_key_and_completes_suggested_urls() {
     for (prompt, prefix, suggestion) in [
         ("Enter relay URL", "wss://relay.p", "wss://relay.primal.net"),
         (
-            "Enter blossom server URL",
+            "Enter blossom server URL:",
             "https://cdn.s",
             "https://cdn.sovbit.host",
         ),

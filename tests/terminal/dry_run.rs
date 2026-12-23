@@ -31,11 +31,11 @@ fn preview() -> (TempDir, Terminal) {
     (dir, tty)
 }
 
-#[cfg(unix)]
 #[test]
 fn eof_at_inspector_prompt_finishes_the_preview() {
     let (dir, mut tty) = preview();
-    tty.send("\x04");
+    // Rust's ReadConsoleW wrapper treats Ctrl-Z as EOF on Windows.
+    tty.send(if cfg!(windows) { "\x1a" } else { "\x04" });
     assert!(tty.exit(0).contains("manifest-15128.json"));
     assert!(dir.path().join("preview/manifest-15128.json").exists());
 }

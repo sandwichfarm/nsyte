@@ -67,6 +67,9 @@ tokio = { version = "1", features = ["test-util"] }
 tokio-tungstenite = "0.30"
 vt100 = "0.16"
 
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1", features = ["process"] }
+
 [profile.dev]
 debug = 0
 
