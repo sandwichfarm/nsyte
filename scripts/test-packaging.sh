@@ -4,7 +4,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 project=$PWD
-node --test scripts/next.test.mjs
+node --test scripts/next.test.mjs scripts/import-next-mac.test.mjs
 ./scripts/test-installer.sh
 mkdir -p test-output
 work=$(mktemp -d "$PWD/test-output/packaging.XXXXXX")

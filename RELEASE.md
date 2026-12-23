@@ -29,8 +29,9 @@ binaries.
 1. Open a PR into `rust`. Next tests the reference CLI, enforces native coverage, tests and builds
    the four native targets, assembles the assets and builds the site. PRs have read-only access. The
    Nix matrix checks packaging changes independently.
-2. On a push to `rust`, the same checks run before release. Only the publish job has
-   `contents: write`. Each disposable build checkout appends `-rust` to the base version before
+2. On a push to `rust`, the same checks run before release. When the
+   [owner-approved Mac build](#owner-approved-apple-silicon-builds) is enabled, GitHub builds the
+   other three targets. Each disposable build checkout appends `-rust` to the base version before
    compiling. The suffix appears in the tag, filenames and output of `nsyte --version`. Keep
    committed versions unsuffixed.
 3. `scripts/release.sh --publish` confirms this is the current `rust` tip and that GitHub Latest
@@ -51,6 +52,32 @@ There is one standard file and one compressed variant for each platform. For exa
 files for `v0.29.2-rust` are `nsyte-linux-0.29.2-rust` and `nsyte-linux-compressed-0.29.2-rust`.
 `SHA256SUMS` covers all eight files. Linux targets glibc 2.28. Linux and Windows fall back to the
 regular executable when UPX or its startup test fails. Both macOS names serve the regular file.
+
+## Owner-approved Apple Silicon builds
+
+By default GitHub hosts all four builds. Set the repository variable `NEXT_LOCAL_MAC` to `true` to
+use the owner's Mac for Apple Silicon on pushes to `rust`. PRs and forks still use GitHub-hosted
+runners. The public repository has no access to the private runner group.
+
+1. Configure the GitHub environment `next-mac` for the `rust` branch only, with `dskvr` as its
+   required reviewer and administrator bypass disabled. The owner can review their own push.
+2. Open the **Next** run and check its full commit, build scripts, dependency changes and lockfiles.
+   Approve **next-mac** under **Review deployments** only for the commit you intend to run. The
+   Apple Silicon import job waits up to 70 minutes after approval.
+3. On the owner Mac, run `./runnerctl nsyte PUBLIC_RUN_ID FULL_SHA` from the private controller. The
+   controller checks the GitHub approval and branch tip before starting a disposable guest. Each
+   approval authorizes one build. The guest runs the native tests, builds the executable and checks
+   its architecture, version and help output.
+4. The owner stages the checked binary in an unpublished draft named `next-mac-PUBLIC_RUN_ID`. The
+   Linux import job verifies the owner, commit, file, architecture and digest before adding both
+   Apple Silicon filenames to the standard artifact checks. Only the import and publish jobs have
+   `contents: write`, which GitHub requires to list drafts. The Mac guest receives no publishing
+   credentials. The publish job removes the matching temporary draft after verifying the release.
+
+If an approved transfer stops, resume the same private build from the controller while the public
+import is still waiting. Never publish a temporary draft. A new VM requires a new push and approval.
+Re-running only failed hosted jobs reuses successful uploads. Unset `NEXT_LOCAL_MAC` to return
+future builds to the fully hosted matrix.
 
 ## Verification and recovery
 

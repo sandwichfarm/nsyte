@@ -17,6 +17,9 @@ concurrency:
 jobs:
   checks:
     name: Next release safeguards
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      local_mac: ${{ steps.plan.outputs.local_mac }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -37,12 +40,57 @@ jobs:
           done
       - run: deno task test:packaging
       - run: deno task check-doc-drift
+      - name: Select the hosted release targets
+        id: plan
+        env:
+          NEXT_LOCAL_MAC: ${{ vars.NEXT_LOCAL_MAC }}
+        run: node scripts/next.mjs plan >> "$GITHUB_OUTPUT"
 
   coverage:
     uses: ./.github/workflows/rust-coverage.yml
 
   build:
+    needs: checks
     uses: ./.github/workflows/rust-build.yml
+    with:
+      matrix: ${{ needs.checks.outputs.matrix }}
+
+  # This is an approved Linux import. The public repository has no access to the private Mac.
+  apple:
+    name: Import approved Apple Silicon build
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/rust' &&
+      github.repository_id == '956644924' && github.repository == 'sandwichfarm/nsyte' &&
+      needs.checks.outputs.local_mac == 'true'
+    needs: checks
+    environment: next-mac
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    permissions:
+      actions: read
+      # Listing draft releases requires push access. Never expose this token to the Mac.
+      contents: write
+    outputs:
+      handoff_id: ${{ steps.mac.outputs.handoff_id }}
+      digest: ${{ steps.mac.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "22"
+          package-manager-cache: false
+      - name: Wait for the verified owner draft for this run
+        id: mac
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/import-next-mac.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: next-macos-arm-binaries
+          path: artifacts/nsyte-macos-arm64-*
+          if-no-files-found: error
 
   site:
     name: Build and verify Next downloads and docs
@@ -64,7 +112,11 @@ jobs:
 
   package:
     name: Check the assembled prerelease
-    needs: build
+    needs: [checks, build, apple]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' && needs.build.result == 'success' &&
+      ((needs.checks.outputs.local_mac == 'true' && needs.apple.result == 'success') ||
+       (needs.checks.outputs.local_mac == 'false' && needs.apple.result == 'skipped'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -78,10 +130,14 @@ jobs:
 
   publish:
     name: Publish Next prerelease
-    if: github.event_name == 'push' && github.ref == 'refs/heads/rust' && github.repository == 'sandwichfarm/nsyte'
-    needs: [checks, coverage, package, site]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/rust' &&
+      github.repository == 'sandwichfarm/nsyte' && needs.checks.result == 'success' &&
+      needs.coverage.result == 'success' && needs.package.result == 'success' && needs.site.result == 'success'
+    needs: [checks, coverage, package, site, apple]
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     outputs:
       deploy: ${{ steps.release.outputs.deploy }}
@@ -100,11 +156,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./scripts/release.sh --publish
+      - name: Remove only this run's verified temporary draft
+        if: steps.release.outputs.deploy == 'true' && needs.apple.result == 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HANDOFF_ID: ${{ needs.apple.outputs.handoff_id }}
+          DIGEST: ${{ needs.apple.outputs.digest }}
+        run: node scripts/import-next-mac.mjs --cleanup "$HANDOFF_ID" "$DIGEST"
 
   deploy:
     name: Deploy only /next/
     needs: publish
-    if: needs.publish.outputs.deploy == 'true' && github.ref == 'refs/heads/rust' && github.event_name == 'push'
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.publish.outputs.deploy == 'true' &&
+      github.ref == 'refs/heads/rust' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

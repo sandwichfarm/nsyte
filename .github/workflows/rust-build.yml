@@ -2,6 +2,11 @@ name: Next binaries
 
 on:
   workflow_call:
+    inputs:
+      matrix:
+        description: Hosted builds selected by the Next release checks
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -13,28 +18,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: linux
-            runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            asset: nsyte-linux
-            extension: ""
-          - name: macos-intel
-            runner: macos-26-intel
-            target: x86_64-apple-darwin
-            asset: nsyte-macos-x64
-            extension: ""
-          - name: macos-arm
-            runner: macos-26
-            target: aarch64-apple-darwin
-            asset: nsyte-macos-arm64
-            extension: ""
-          - name: windows
-            runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            asset: nsyte-windows
-            extension: .exe
+      matrix: ${{ fromJSON(inputs.matrix) }}
     defaults:
       run:
         shell: bash

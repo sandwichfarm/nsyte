@@ -6,9 +6,64 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checksums, nextRelease } from "./next.mjs";
+import { buildPlan, checksums, nextRelease } from "./next.mjs";
 
 const next = nextRelease("1.2.3");
+
+test("only the opted-in rust push can omit the hosted Apple Silicon runner", () => {
+  const trusted = {
+    NEXT_LOCAL_MAC: "true",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REPOSITORY: "sandwichfarm/nsyte",
+    GITHUB_REPOSITORY_ID: "956644924",
+    GITHUB_REF: "refs/heads/rust",
+  };
+  const full = buildPlan({});
+  assert.equal(full.localMac, false);
+  assert.deepEqual(full.matrix.include.map(({ runner }) => runner), [
+    "macos-26",
+    "macos-26-intel",
+    "ubuntu-24.04",
+    "windows-latest",
+  ]);
+  assert.deepEqual(
+    full.matrix.include.flatMap(({ asset, extension }) => [
+      asset + "-" + next.version + extension,
+      asset + "-compressed-" + next.version + extension,
+    ]),
+    next.files,
+  );
+  const local = buildPlan(trusted);
+  assert.equal(local.localMac, true);
+  assert.deepEqual(
+    local.matrix.include,
+    full.matrix.include.filter(({ name }) => name !== "macos-arm"),
+  );
+  assert.deepEqual(local.matrix.include.map(({ target }) => target), [
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+  ]);
+  for (
+    const change of [
+      { NEXT_LOCAL_MAC: undefined },
+      { NEXT_LOCAL_MAC: "false" },
+      { GITHUB_REF: "refs/heads/main" },
+      { GITHUB_EVENT_NAME: "pull_request" },
+      { GITHUB_EVENT_NAME: "pull_request_target" },
+      { GITHUB_EVENT_NAME: "workflow_dispatch" },
+      { GITHUB_REPOSITORY: "fork/nsyte" },
+      { GITHUB_REPOSITORY_ID: "1" },
+    ]
+  ) assert.deepEqual(buildPlan({ ...trusted, ...change }), full);
+  assert.equal(
+    execFileSync(process.execPath, ["scripts/next.mjs", "plan"], {
+      encoding: "utf8",
+      env: trusted,
+    }),
+    "local_mac=true\nmatrix=" + JSON.stringify(local.matrix) + "\n",
+  );
+});
 
 test("only plain Stable versions can produce a Next tag", () => {
   for (
