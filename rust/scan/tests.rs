@@ -713,6 +713,16 @@ fn redaction_and_assignment_boundaries_match_javascript_unicode_semantics() {
         ]
     );
     assert_eq!(utf16_slice("é😀a", 1, 2), "😀");
+    // Unicode NEXT LINE is whitespace in Rust, but not in ECMAScript.
+    // It must not split an unquoted value or change its grouping identity.
+    let next_line = detect(
+        "utf8.txt",
+        "TOKEN=alpha\u{85}bravo\nTOKEN='alpha\u{85}bravo'\nTOKEN=alpha bravo",
+        Level::Medium,
+    );
+    assert_eq!(next_line.len(), 3);
+    assert_eq!(next_line[0].fingerprint, next_line[1].fingerprint);
+    assert_ne!(next_line[0].fingerprint, next_line[2].fingerprint);
 }
 
 #[test]

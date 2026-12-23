@@ -415,7 +415,12 @@ fn qr_rendering_uses_half_blocks_copyable_fallback_and_conditional_terminal_clea
 
 #[tokio::test]
 async fn authorization_challenges_only_accept_web_urls_without_credentials() {
-    for bad in ["bad", "file:///test", "https://user:test@example.test"] {
+    for bad in [
+        "bad",
+        "file:///test",
+        "https://user:test@example.test",
+        "https://:token@bunker.test/authorize",
+    ] {
         assert!(approval_url(bad).is_err());
     }
     assert!(approval_url("https://bunker.test/authorize?id=1").is_ok());

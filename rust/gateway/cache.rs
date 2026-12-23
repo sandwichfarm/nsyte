@@ -335,16 +335,24 @@ mod tests {
     }
 
     #[test]
-    fn failed_decode_preserves_new_entries_after_cache_eviction() {
-        use std::{sync::mpsc, time::Duration};
+    fn small_blobs_are_bounded_by_entry_count_even_under_the_byte_limit() {
+        let mut memory = Memory::default();
+        for index in 0..4096u16 {
+            let bytes = Bytes::copy_from_slice(&index.to_be_bytes());
+            memory.insert(files::hash(&bytes), Encoding::Raw, bytes, MEMORY_LIMIT);
+        }
+        assert_eq!(memory.entries.len(), 4096);
+        assert_eq!(memory.size, 8192);
+        let empty = files::hash(b"");
+        memory.insert(empty.clone(), Encoding::Raw, Bytes::new(), MEMORY_LIMIT);
+        assert_eq!(memory.size, 0);
+        assert_eq!(memory.entries.len(), 1);
+        assert!(memory.entries.contains_key(&(empty, Encoding::Raw)));
+    }
 
-        // Hold the sole blocking worker so another request can evict the
-        // raw entry while decompression is queued, without a timing race.
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .max_blocking_threads(1)
-            .build()
-            .unwrap();
-        runtime.block_on(async {
+    #[test]
+    fn failed_decode_preserves_new_entries_after_cache_eviction() {
+        crate::gateway::tests::with_paused_worker(|release| async move {
             let site = Site::target(None, &crate::Config::default()).unwrap();
             let cache = Cache::new(None);
             let raw = Bytes::from_static(b"bad gzip");
@@ -354,8 +362,6 @@ mod tests {
                 .lock()
                 .await
                 .insert(file.sha256.clone(), Encoding::Raw, raw, MEMORY_LIMIT);
-            let (release, wait) = mpsc::channel();
-            let worker = task::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(5)));
             let decode = cache.blob(&site, &file, Encoding::Gzip, &[], &[]);
             tokio::pin!(decode);
             assert!(futures_util::poll!(&mut decode).is_pending());
@@ -369,7 +375,6 @@ mod tests {
                 replacement.len(),
             );
             release.send(()).unwrap();
-            worker.await.unwrap().unwrap();
             assert!(decode.await.is_none());
             let memory = cache.memory.lock().await;
             assert_eq!(memory.size, replacement.len());

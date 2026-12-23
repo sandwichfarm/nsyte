@@ -551,6 +551,7 @@ mod tests {
             ),
             ("npub106246s", "Invalid npub format"),
             ("nsec1", "Invalid npub format"),
+            ("nbunksec1private", "Invalid npub format"),
             ("bunker://invalid", "Invalid npub format"),
             ("note1qqqqqq", "Invalid npub format"),
         ] {
@@ -583,6 +584,34 @@ mod tests {
                 "  Total files across all manifests: 0",
                 "✓ Found 1 app handler events",
                 "  - 1 app announcements (kind 31990)",
+            ]
+        );
+    }
+
+    #[test]
+    fn published_only_servers_are_reported_without_claiming_a_match() {
+        let config = Config {
+            servers: vec!["https://primary.example".into()],
+            ..Default::default()
+        };
+        let published = Event {
+            kind: 10063,
+            tags: vec![
+                vec!["server".into(), "https://primary.example/".into()],
+                vec!["server".into(), "https://extra.example/".into()],
+            ],
+            ..Default::default()
+        };
+        let mut lines = vec![];
+        compare_servers(Some(&config), Some(&published), &mut |line| {
+            lines.push(strip_ansi(&line))
+        })
+        .unwrap();
+        assert_eq!(
+            lines,
+            [
+                "  ℹ Found published server list with 2 servers",
+                "  ⚠ Servers published but not in config: https://extra.example/",
             ]
         );
     }

@@ -48,7 +48,8 @@ async fn open_reports_errors_and_allows_repair() -> Result<()> {
             fs::write(&file, text)?;
         }
         let result = open(&file, &mut |screen| {
-            assert!(screen.contains(message) && screen.contains("Exiting in 3 seconds"));
+            assert!(screen.contains(message));
+            assert!(screen.contains("Exiting in 3 seconds"));
             Ok(())
         })
         .await;
@@ -56,10 +57,8 @@ async fn open_reports_errors_and_allows_repair() -> Result<()> {
     }
     fs::write(&file, "null")?;
     let mut empty = open(&file, &mut |screen| {
-        assert!(
-            screen.contains("Configuration Validation Issues")
-                && screen.contains("required property 'servers'")
-        );
+        assert!(screen.contains("Configuration Validation Issues"));
+        assert!(screen.contains("required property 'servers'"));
         Ok(())
     })
     .await?;
@@ -88,16 +87,21 @@ fn edit_scalar_values_reset_then_save_and_preserve_field_order() -> Result<()> {
         "fallback":"index.html","relays":[],"servers":[]});
     let mut e = Editor::new(&file, original.clone(), true);
     let frame = e.frame();
-    assert!(
-        frame.contains("nsyte config") && frame.contains("Site title") && frame.contains("<empty>")
-    );
+    assert!(frame.contains("nsyte config"));
+    assert!(frame.contains("Site title"));
+    assert!(frame.contains("<empty>"));
     e.handle(Char('h'));
     assert!(e.frame().contains("Hide help"));
     e.handle(Char('s'));
     assert!(e.status.contains("No changes to save"));
     assert_eq!(e.handle(Delete), Action::Continue);
+    assert_eq!(e.handle(Char('r')), Action::Continue);
+    assert!(e.status.contains("No changes to save"));
     e.handle(Enter);
-    assert!(e.frame().contains("Trail_") && e.frame().contains("BACKSPACE Delete"));
+    e.handle(Char('\u{1b}'));
+    assert_eq!(e.editing.as_deref(), Some("Trail"));
+    assert!(e.frame().contains("Trail_"));
+    assert!(e.frame().contains("BACKSPACE Delete"));
     assert!(!e.render(120, 40, false).contains("Trail_"));
     e.type_in(" 😅");
     e.handle(Left);
@@ -119,7 +123,8 @@ fn edit_scalar_values_reset_then_save_and_preserve_field_order() -> Result<()> {
     e.select_and_enter("id");
     e.replace_text("site");
     assert!(!e.save());
-    assert!(e.status.contains("Validation failed:") && e.changed);
+    assert!(e.status.contains("Validation failed:"));
+    assert!(e.changed);
     assert!(!file.exists());
     e.select_and_enter("id");
     e.replace_text("");
@@ -133,7 +138,8 @@ fn edit_scalar_values_reset_then_save_and_preserve_field_order() -> Result<()> {
     e.replace_text("Text");
     e.path = dir.path().to_owned();
     assert!(!e.save());
-    assert!(e.status.contains("Save failed:") && e.changed);
+    assert!(e.status.contains("Save failed:"));
+    assert!(e.changed);
     e.handle(Char('r'));
     assert_eq!(e.config["description"], "");
     assert_eq!(e.handle(Char('q')), Action::Quit);
@@ -150,11 +156,15 @@ fn relay_add_edit_collapse_and_delete() -> Result<()> {
     );
     assert!(e.frame().contains("press ENTER to expand"));
     e.handle(Enter);
-    assert!(e.frame().contains("<Add new item>") && e.frame().contains("ESC Collapse all"));
+    assert!(e.frame().contains("<Add new item>"));
+    assert!(e.frame().contains("ESC Collapse all"));
     e.handle(Enter);
     assert!(e.status.contains("Array collapsed"));
     e.handle(Enter);
     e.handle(Down);
+    assert_eq!(e.handle(Delete), Action::Continue);
+    assert_eq!(e.current(), &json!([]));
+    assert!(!e.changed);
     assert_eq!(e.handle(Enter), Action::Prompt(Dialog::AddItem));
     assert!(e.frame().contains("Add a new item"));
     e.add_item("")?;
@@ -177,7 +187,8 @@ fn relay_add_edit_collapse_and_delete() -> Result<()> {
     e.add_item("https://server.example")?;
     e.handle(Esc);
     assert!(e.status.contains("All sections collapsed"));
-    assert!(e.expanded.is_empty() && e.selected < e.fields.len());
+    assert!(e.expanded.is_empty());
+    assert!(e.selected < e.fields.len());
     assert!(e.save());
     Ok(())
 }
@@ -193,7 +204,8 @@ fn profiles_and_nested_objects_preserve_json_pointer_boundaries() -> Result<()> 
         false,
     );
     e.select_and_enter("profile");
-    assert!(e.frame().contains("{2 fields}") && e.frame().contains("<Add new property>"));
+    assert!(e.frame().contains("{2 fields}"));
+    assert!(e.frame().contains("<Add new property>"));
     e.select_and_enter("profile.a/b~c");
     e.replace_text("updated");
     assert_eq!(e.config["profile"]["a/b~c"], "updated");
@@ -235,6 +247,7 @@ fn editing_kinds_and_web_patterns_keeps_native_types() -> Result<()> {
     e.type_in("12");
     e.handle(Enter);
     assert_eq!(e.config["appHandler"]["kinds"][0], 12);
+    assert!(e.frame().contains("12 (editable)"));
     e.select_and_enter("appHandler.kinds[0]");
     e.replace_text("abc");
     assert!(e.status.contains("Invalid number"));
@@ -268,6 +281,7 @@ fn editing_kinds_and_web_patterns_keeps_native_types() -> Result<()> {
     assert_eq!(number("")?, json!(0));
     assert_eq!(number("1e2")?, json!(100));
     assert_eq!(number("2.5")?, json!(2.5));
+    assert_eq!(number("1e20")?, json!(1e20));
     assert!(number("inf").is_err());
     Ok(())
 }
@@ -288,7 +302,8 @@ fn bunker_overlay_handles_account_and_manual_npub_selection() -> Result<()> {
     assert!(e.status.contains("Failed to load bunkers"));
     e.start_picker(Ok(vec![a.clone(), b.clone()]));
     assert_eq!(e.picker.as_ref().unwrap().selected, 1);
-    assert!(e.frame().contains("Select Bunker") && e.frame().contains("Enter npub manually"));
+    assert!(e.frame().contains("Select Bunker"));
+    assert!(e.frame().contains("Enter npub manually"));
     e.handle(Up);
     e.handle(Char('x'));
     e.handle(Enter);
@@ -298,6 +313,9 @@ fn bunker_overlay_handles_account_and_manual_npub_selection() -> Result<()> {
     e.handle(Enter);
     e.type_in("not-an-npub");
     assert!(e.frame().contains("not-an-npub_"));
+    let hidden = strip_ansi(&e.render(140, 44, false));
+    assert!(hidden.contains("not-an-npub"));
+    assert!(!hidden.contains("not-an-npub_"));
     e.handle(Enter);
     assert!(e.status.contains("Invalid npub format"));
     e.handle(Esc);

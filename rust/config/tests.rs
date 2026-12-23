@@ -41,6 +41,8 @@ fn canonical_schema_required_fields_and_root_identifiers() {
             "must match exactly one schema in oneOf"
         );
         assert!(errors.iter().all(|e| e.path == "/id"));
+        // The empty-string enum in the id schema is unrelated to app platforms.
+        assert!(suggestions(&errors).is_empty());
     }
     let errors = validate(&json!({"unknown":true, "other": 1}));
     assert_eq!(paths(&errors), ["/", "/", "/", "/"]);
@@ -208,6 +210,16 @@ fn uri_and_hostname_formats_follow_schema_semantics() {
 
 #[test]
 fn custom_site_publication_rules() {
+    // A missing handler is allowed. A blank or mistyped handler should only
+    // report its own type error, without a second error for a nested id.
+    for handler in [json!(""), json!(0), json!(false), Value::Null] {
+        let config = json!({
+            "relays": [], "servers": [], "publishAppHandler": true, "appHandler": handler
+        });
+        let issues = validate(&config);
+        assert_eq!(paths(&issues), ["/appHandler"]);
+        assert_eq!(issues[0].message, "must be object");
+    }
     let mut root =
         json!({"relays":[],"servers":[],"publishAppHandler":true,"appHandler":{"kinds":[]}});
     for id in [Value::Null, json!("")] {
@@ -274,8 +286,18 @@ fn custom_path_round_trip_and_backup() -> Result<()> {
     assert_eq!(load(&args)?, config);
     config.title = Some("After".to_owned());
     save(&file, &config)?;
+    assert_eq!(read(&file)?.unwrap(), config);
+    let backup = with_suffix(&file, ".backup");
+    assert_eq!(fs::read_to_string(&backup)?, first);
+
+    // Switching to a root site removes the id from the saved project.
+    // The previous site name stays available in the backup.
+    config.id = None;
+    save(&file, &config)?;
+    let saved: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    assert!(saved.get("id").is_none());
+    assert_eq!(read(&backup)?.unwrap().id.as_deref(), Some("example"));
     assert_eq!(read(&file)?, Some(config));
-    assert_eq!(fs::read_to_string(with_suffix(&file, ".backup"))?, first);
     assert!(save(&dir.path().join("config.yaml"), &Config::default()).is_err());
     Ok(())
 }
@@ -410,6 +432,7 @@ async fn validation_command_all_exit_paths() -> Result<()> {
     }
     for good in [
         json!({"relays":[],"servers":[]}),
+        json!({"relays":[],"servers":[],"publishAppHandler":true}),
         json!({"relays":["ws://local"],"servers":[],
         "title":"Title","description":"About","publishAppHandler":true,"appHandler":{"id":"app","kinds":[1,2]}}),
     ] {
@@ -475,6 +498,7 @@ fn public_url_guard_recognizes_credentials_without_exposing_them() {
     for unsafe_url in [
         "ws://user@host",
         "https://:password@host",
+        "https://:@host/?api_key=demo",
         "user:password@host:8181",
         "https://host/path?access_token=demo",
         "https://host?api%5Fkey=demo",
@@ -487,6 +511,8 @@ fn public_url_guard_recognizes_credentials_without_exposing_them() {
     }
     for safe in [
         "wss://host:8181",
+        "wss://@host",
+        "https://:@host",
         "localhost:8080",
         "wss://host/path/@user",
         "https://example.org?view=grid&url=<bech32>",

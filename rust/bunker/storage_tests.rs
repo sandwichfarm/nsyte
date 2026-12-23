@@ -103,6 +103,7 @@ async fn local_files_round_trip_and_concurrent_writes() -> Result<()> {
     let dir = tempdir()?;
     let store = Store::isolated(dir.path(), None)?;
     assert!(store.get("").await.is_err());
+    assert!(store.put("", "value").await.is_err());
     assert!(store.put("key", "").await.is_err());
     assert!(store.delete("").await.is_err());
     assert!(store.accounts().await?.is_empty());
@@ -135,7 +136,13 @@ async fn native_index_never_exposes_marker_or_overwrites_existing_file_data() ->
     file.put("in-file", "local").await?;
     let chain = MemoryChain::default();
     chain.put("existing", "before")?;
+    chain.put("unindexed", "legacy")?;
     let store = Store::isolated(&dir, Some(Box::new(chain)))?;
+    // Older sessions can exist in the keychain without a local index entry.
+    let before = fs::read(dir.join("secrets.enc"))?;
+    assert!(store.delete("unindexed").await?);
+    assert!(store.get("unindexed").await?.is_none());
+    assert_eq!(fs::read(dir.join("secrets.enc"))?, before);
     store.index("existing").await?;
     store.index("in-file").await?;
     store.put("new", "stored").await?;
@@ -159,6 +166,9 @@ async fn native_index_never_exposes_marker_or_overwrites_existing_file_data() ->
     assert!(store.put("unwritable", "synthetic").await.is_err());
     store.mark_migrated().await?;
     assert!(chrono::DateTime::parse_from_rfc3339(&fs::read_to_string(dir.join(MARKER))?).is_ok());
+    let reopened = Store::isolated(&dir, Some(Box::<MemoryChain>::default()))?;
+    assert_eq!(reopened.accounts().await?, ["existing"]);
+    assert!(reopened.get("existing").await?.is_none());
     Ok(())
 }
 
@@ -167,9 +177,14 @@ fn migrate_plaintext_once_and_preserve_unmigratable_records() -> Result<()> {
     let temp = tempdir()?;
     let dir = temp.path();
     let path = dir.join("secrets.json");
-    for invalid in ["{}", "invalid json", r#"{"key":"","invalid":null}"#] {
+    for invalid in [
+        "{}",
+        "invalid json",
+        r#"{"key":"","invalid":null,"":"missing-account"}"#,
+    ] {
         fs::write(&path, invalid)?;
-        let _ = Store::isolated(dir, None)?;
+        let store = Store::isolated(dir, None)?;
+        assert!(store.0.accounts()?.is_empty());
         assert_eq!(fs::read_to_string(&path)?, invalid);
     }
     let original = json!({"alice":"credential1","bob":"credential2"});
@@ -179,6 +194,12 @@ fn migrate_plaintext_once_and_preserve_unmigratable_records() -> Result<()> {
     assert_eq!(store.0.accounts()?, ["alice", "bob"]);
     assert_eq!(*store.0.get("bob")?.unwrap(), "credential2");
     assert!(!fs::read_to_string(dir.join("secrets.enc"))?.contains("credential1"));
+    // Retrying after a completed file write must keep the actual credential,
+    // even if cleanup of the legacy file previously failed.
+    fs::write(&path, original.to_string())?;
+    store.0.migrate_legacy()?;
+    assert!(!path.exists());
+    assert_eq!(*store.0.get("bob")?.unwrap(), "credential2");
     let partial =
         json!({"alice":"older","bob":"credential2","unwritable":"unavailable","carol":"ok"});
     fs::write(&path, partial.to_string())?;

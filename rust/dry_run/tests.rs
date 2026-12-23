@@ -169,6 +169,49 @@ fn no_file_summary_or_json_without_matching_options() -> Result<()> {
 }
 
 #[test]
+fn inspect_only_nonempty_deploys_from_a_terminal() -> Result<()> {
+    use std::{env, process::Command};
+
+    const TEST: &str = "dry_run::tests::inspect_only_nonempty_deploys_from_a_terminal";
+    const PROMPT: &str = "Press Enter to open the event inspector";
+    const PIPE: &str = "NSYTE_PIPED_PREVIEW_TEST";
+    let interactive = crate::test_pty::in_prompt_child();
+    if interactive || env::var_os(PIPE).is_some() {
+        assert_eq!(io::stdin().is_terminal(), interactive);
+        let deploy = args("deploy").with("dry-run-output", "previews");
+        show_with_files(&deploy, &[], None, 0)?;
+        assert_eq!(fs::read_dir("previews")?.count(), 0);
+        let manifest = event(15128);
+        show_with_files(&deploy, std::slice::from_ref(&manifest), None, 1)?;
+        let preview = fs::read("previews/manifest-15128.json")?;
+        assert_eq!(serde_json::from_slice::<Template>(&preview)?, manifest);
+        return Ok(());
+    }
+
+    // Give the command EOF even when the test runner has a controlling terminal.
+    let tmp = tempfile::tempdir()?;
+    let result = Command::new(env::current_exe()?)
+        .args(["--exact", TEST, "--nocapture"])
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env("USERPROFILE", tmp.path())
+        .env(PIPE, "1")
+        .output()?;
+    assert!(result.status.success(), "{result:?}");
+    let stdout = ui::strip_ansi(&String::from_utf8(result.stdout)?);
+    assert!(stdout.contains("Total local files: 0"));
+    assert!(stdout.contains("manifest-15128.json"));
+    assert!(!stdout.contains(PROMPT));
+
+    let home = tempfile::tempdir()?;
+    let eof = if cfg!(windows) { b"\x1a" } else { b"\x04" };
+    let screen = crate::test_pty::answer_prompt(home.path(), TEST, PROMPT, eof)?;
+    assert_eq!(screen.matches(PROMPT).count(), 1);
+    assert!(screen.contains("manifest-15128.json"));
+    Ok(())
+}
+
+#[test]
 fn previews_can_be_replaced_and_disabled_for_interactive_terminals() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().to_str().unwrap();

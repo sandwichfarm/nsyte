@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{prompt, validate, write_atomic};
 use crate::{
     Exit, bunker, resolve,
-    ui::{Logger, TerminalGuard, cyan, green, red, yellow},
+    ui::{Logger, RawMode, TerminalGuard, cyan, green, red, yellow},
 };
 
 mod render;
@@ -462,7 +462,11 @@ impl Editor {
     }
 
     /// The caller suspends alternate-screen mode before prompting.
+    /// Only a confirmed quit can end the session. A failed save keeps it open.
     fn prompt(&mut self, action: Dialog) -> Result<bool> {
+        // A user may respond as soon as the warning or retry text appears.
+        // Keep Enter as a keypress throughout the dialog, even between prompts.
+        let _raw = RawMode::enter()?;
         match action {
             Dialog::AddItem => {
                 let relay = self.fields[self.selected].pointer == "/relays";
@@ -475,7 +479,7 @@ impl Editor {
                     let text = prompt::input(label, &[])?;
                     match self.add_item(&text) {
                         Ok(()) => break,
-                        Err(error) => println!("{}", red(error.to_string())),
+                        Err(error) => print!("{}\r\n", red(error.to_string())),
                     }
                 }
             }
@@ -485,7 +489,7 @@ impl Editor {
                     if !name.is_empty() && !name.contains(['.', '[', ']']) {
                         break name;
                     }
-                    println!("{}", red("Invalid property name"));
+                    print!("{}\r\n", red("Invalid property name"));
                 };
                 let value = prompt::input(&format!("Enter value for {name}:"), &[])?;
                 self.add_property(&name, value);
@@ -497,8 +501,8 @@ impl Editor {
                 }
             }
             Dialog::ConfirmQuit => {
-                println!("{}", yellow("You have unsaved changes."));
-                println!("Save before exiting? (y/n)");
+                print!("{}\r\n", yellow("You have unsaved changes."));
+                print!("Save before exiting? (y/n)\r\n");
                 return Ok(!prompt::confirm("Save before exiting?", true)? || self.save());
             }
         }
@@ -598,7 +602,7 @@ async fn session(path: &Path) -> Result<()> {
                 Action::Prompt(action) => {
                     drop(terminal_guard);
                     if editor.prompt(action)? {
-                        if action == Dialog::ConfirmQuit && !editor.changed {
+                        if !editor.changed {
                             let _guard = TerminalGuard::enter()?;
                             draw(&editor.render(cols.into(), rows.into(), true))?;
                             tokio::time::sleep(Duration::from_secs(1)).await;

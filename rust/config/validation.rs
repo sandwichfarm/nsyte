@@ -351,6 +351,25 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn numeric_constraints_without_a_type_do_not_imply_event_kinds() {
+        // A JSON Schema range applies to numbers even when no type is specified.
+        // Ports share the kind range but should never trigger a kind-specific tip.
+        let range = json!({"minimum": 0, "maximum": 65535});
+        let mut issues = Vec::new();
+        for port in [json!(0), json!(65535), json!(65536), json!(-1)] {
+            check_schema(&port, &range, "/port", &mut issues);
+        }
+        assert_eq!(
+            issues,
+            [
+                Issue::new("/port", "must be <= 65535"),
+                Issue::new("/port", "must be >= 0")
+            ]
+        );
+        assert!(suggestions(&issues).is_empty());
+    }
+
+    #[test]
     fn unexpected_types_fail_instead_of_skipping_a_rule() {
         assert!(!type_matches(&Value::Null, "unsupported"));
         let issues = validate(&json!({"relays":[{}],"servers":[]}));

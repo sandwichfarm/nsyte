@@ -299,6 +299,35 @@ async fn missing_config_invalid_credentials_and_no_relays_stop_before_discovery(
 }
 
 #[tokio::test]
+async fn interrupting_the_signing_prompt_preserves_the_exit_status() -> Result<()> {
+    if crate::test_pty::in_prompt_child() {
+        let args = Args::parse_from([
+            "undeploy",
+            "--config",
+            "config.json",
+            "--prompt-sec",
+            "--relays",
+            ",",
+        ])?;
+        let error = run(&args).await.unwrap_err();
+        assert_eq!(error.downcast::<Exit>()?.0, 130);
+        return Ok(());
+    }
+
+    let home = tempfile::tempdir()?;
+    let config = json!({"relays": ["ws://127.0.0.1:1"], "servers": ["http://127.0.0.1:1"]});
+    std::fs::write(home.path().join("config.json"), config.to_string())?;
+    let output = crate::test_pty::answer_prompt(
+        home.path(),
+        "remove::tests::interrupting_the_signing_prompt_preserves_the_exit_status",
+        "Enter your nsec or nbunksec",
+        b"\x03",
+    )?;
+    assert!(!output.contains("Failed to create signer"), "{output}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn malformed_config_preserves_command_specific_diagnostics() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.json");

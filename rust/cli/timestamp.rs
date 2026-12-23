@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use chrono::{NaiveDate, NaiveTime};
+use chrono::{Month, NaiveDate, NaiveTime, Weekday};
 use regex::Regex;
 
 // 5000-01-01T00:00:00Z, inclusive after conversion to whole UTC seconds.
@@ -71,12 +71,74 @@ fn iso_seconds(text: &str) -> Option<i64> {
     Some(start + (day - 1) * 86_400 + hour * 3600 + minute * 60 + second - offset)
 }
 
+// Limit the legacy Date fallback to English calendar dates in mail headers,
+// asctime output and JavaScript Date strings. Numeric inputs stay on the ISO path.
+static LEGACY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x-u)
+        \A \s* (?:(?<weekday>[A-Za-z]{3,9})(?:,\s*|\s+))?
+        (?: (?<day>\d{1,2})(?:\s+|-)(?<month>[A-Za-z]{3,9})(?:\s+|-)
+          | (?<first_month>[A-Za-z]{3,9})\s+(?<next_day>\d{1,2}),?\s+ )
+        (?: (?<year>\d{2}|\d{4})(?:\s+(?<clock>\d{1,2}:\d\d(?::\d\d(?:\.\d+)?)?))?
+          | (?<asctime>\d{1,2}:\d\d:\d\d)\s+(?<last_year>\d{4}) )
+        (?: \s* (?: Z | (?<zone>GMT|UTC)?(?<offset>[-+]\d\d(?::?\d\d)?) ) )?
+        (?: \s+\([A-Za-z0-9\x20:.,+-]+\) )? \s* \z",
+    )
+    .expect("valid legacy date pattern")
+});
+
+fn legacy_seconds(text: &str) -> Option<i64> {
+    // parseTimestamp checks for a literal uppercase T anywhere, including in
+    // "Tue" and "Thu". Otherwise it appends a time that invalidates these dates.
+    if !text.contains('T') {
+        return None;
+    }
+    let parts = LEGACY.captures(text)?;
+    if let Some(weekday) = parts.name("weekday") {
+        // V8 ignores a weekday that disagrees with the calendar date.
+        weekday.as_str().parse::<Weekday>().ok()?;
+    }
+    let (month, day) = match parts.name("day") {
+        Some(day) => (&parts["month"], day.as_str()),
+        None => (&parts["first_month"], &parts["next_day"]),
+    };
+    let month = month.parse::<Month>().ok()?.number_from_month();
+    let (year, clock) = match parts.name("year") {
+        Some(year) => (year.as_str(), parts.name("clock")),
+        None => (&parts["last_year"], parts.name("asctime")),
+    };
+    let year = match year.parse::<u16>().expect("two or four decimal digits") {
+        y @ 0..=49 => 2000 + y,
+        y @ 50..=99 => 1900 + y,
+        y => y,
+    };
+    let (hour, rest) = clock
+        .map_or("00:00", |m| m.as_str())
+        .split_once(':')
+        .expect("clock has minutes");
+    let mut iso = format!("{year:04}-{month:02}-{day:0>2}T{hour:0>2}:{rest}");
+    if let Some(offset) = parts.name("offset") {
+        if clock.is_none() && parts.name("zone").is_none() {
+            return None;
+        }
+        // Only a final ±HH or ±HH:MM prevents the CLI from appending Z.
+        // On legacy dates the appended Z overrides compact ±HHMM offsets.
+        if offset.end() == text.len() && offset.len() != 5 {
+            iso.push_str(offset.as_str());
+            if offset.len() == 3 {
+                iso.push_str(":00");
+            }
+        }
+    }
+    iso_seconds(&iso)
+}
+
 /// Parse Unix epoch seconds or an ISO date/time for the global --created-at option.
 pub(super) fn parse(text: &str) -> Option<u64> {
     let seconds = if text.bytes().all(|c| c.is_ascii_digit()) {
         text.parse().ok()?
     } else {
-        u64::try_from(iso_seconds(text)?).ok()?
+        u64::try_from(iso_seconds(text).or_else(|| legacy_seconds(text))?).ok()?
     };
     (seconds <= MAX_TIMESTAMP).then_some(seconds)
 }
@@ -196,6 +258,71 @@ mod tests {
             "5000-01-01T00:00-00:01",
             "6000-01-01T00:00:00Z",
             "+999999-01-01",
+        ] {
+            assert_eq!(parse(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn legacy_english_dates_require_the_cli_uppercase_t_trigger() {
+        for input in [
+            "Tue, 20 Jan 2026 03:04:05Z",
+            "Tue, 20 Jan 2026 03:04:05",
+            "Thu, 20 Jan 2026 03:04:05 Z",
+            "Tuesday, 20-Jan-26 03:04:05Z",
+            "Tuesday, January 20, 2026 3:04:05",
+            "Tue Jan 20 03:04:05 2026",
+            "Tue Jan 20 2026 03:04:05.123Z",
+            "SAT, 20 JAN 2026 03:04:05Z",
+        ] {
+            assert_eq!(parse(input), Some(1_768_878_245), "{input}");
+        }
+        assert_eq!(parse("Thu, 01 Jan 1970 00:00:00Z"), Some(0));
+        assert_eq!(parse("Thu Jan  1 00:00:00 1970"), Some(0));
+        assert_eq!(parse("Thu, 1 Jan 70"), Some(0));
+        assert_eq!(parse("Tue, 20 Jan 2026"), Some(1_768_867_200));
+        assert_eq!(parse("Sat, 30 OCT 2021 12:00:00Z"), Some(1_635_595_200));
+        assert_eq!(parse("30 OCT 2021 12:00:00Z"), Some(1_635_595_200));
+        assert_eq!(parse("Tue, 30 Feb 2024 24:00:00Z"), Some(1_709_337_600));
+        assert_eq!(parse("Tue, 1 Jan 5000 00:00:00"), Some(MAX_TIMESTAMP));
+    }
+
+    #[test]
+    fn legacy_zone_suffixes_match_the_cli_utc_default() {
+        for (input, expected) in [
+            ("Tue, 20 Jan 2026 03:04:05 +01:00", 1_768_874_645),
+            ("Tue, 20 Jan 2026 03:04:05-01:30", 1_768_883_645),
+            ("Tue, 20 Jan 2026 03:04:05 +03", 1_768_867_445),
+            ("Tue, 20 Jan 2026 03:04:05 -0700", 1_768_878_245),
+            ("Tue, 20 Jan 2026 GMT+01:00", 1_768_863_600),
+            ("Fri Jan 02 2026 03:04:05 GMT+01:00", 1_767_319_445),
+            (
+                "Fri Jan 02 2026 03:04:05 GMT+0200 (South Africa Standard Time)",
+                1_767_323_045,
+            ),
+            ("Tue, 20 Jan 2026 03:04:05 +01:00 (UTC)", 1_768_878_245),
+        ] {
+            assert_eq!(parse(input), Some(expected), "{input}");
+        }
+    }
+
+    #[test]
+    fn legacy_fallback_keeps_invalid_dates_and_named_zones_out() {
+        for input in [
+            "Fri, 02 Jan 2026 03:04:05Z",
+            "tue, 20 Jan 2026 03:04:05Z",
+            "Tue, 20 Jan 2026 03:04:05 GMT",
+            "Thu, 01 Jan 1970 00:00:00 UTC",
+            "Tue, 20 Jan 2026 03:04:05z",
+            "Tue, 20 Jan 2026 +01:00",
+            "Tue, 20 Jan 2026 25:00:00Z",
+            "Tue, 32 Jan 2026 03:04:05Z",
+            "Tue, 20 Bad 2026 03:04:05Z",
+            "Tue, 20 Jan 2026 03:04:05 extra",
+            "Today, 20 Jan 2026 03:04:05Z",
+            "Thu, 01 Jan 1970 00:00:00 +03:00",
+            "Tue, 1 Jan 5000 00:00:01Z",
+            "Tue, 1 Jan 69 00:00Z",
         ] {
             assert_eq!(parse(input), None, "{input}");
         }

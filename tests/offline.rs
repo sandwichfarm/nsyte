@@ -34,8 +34,7 @@ impl Project {
         fs::write(file, data).unwrap();
     }
 
-    #[track_caller]
-    fn run(&self, args: &[&str], code: i32, stderr: &str) -> String {
+    fn command(&self, args: &[&str]) -> Command {
         let root = self.root();
         let mut command = Command::new(env!("CARGO_BIN_EXE_nsyte"));
         command
@@ -71,7 +70,12 @@ impl Project {
                 command.env(key, value);
             }
         }
-        let output = command.output().unwrap();
+        command
+    }
+
+    #[track_caller]
+    fn run(&self, args: &[&str], code: i32, stderr: &str) -> String {
+        let output = self.command(args).output().unwrap();
         let out = String::from_utf8(output.stdout).unwrap();
         let err = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(code), "{args:?}\n{out}\n{err}");

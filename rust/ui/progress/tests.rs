@@ -208,6 +208,23 @@ fn download_and_progress_lifecycle() {
 }
 
 const CHILD_MODE: &str = "NSYTE_PROGRESS_TEST_MODE";
+const KEYBOARD_TEST: [&str; 3] = [
+    "--exact",
+    "ui::progress::tests::keyboard_session",
+    "--nocapture",
+];
+
+fn redirected_progress() {
+    assert!(io::stdin().is_terminal());
+    assert!(!io::stdout().is_terminal());
+    let was_raw = terminal::is_raw_mode_enabled().unwrap();
+    let progress = ProgressRenderer::new(10, &["https://probe.invalid/".into()]);
+    progress.start();
+    assert!(progress.listener.lock().unwrap().is_none());
+    assert_eq!(terminal::is_raw_mode_enabled().unwrap(), was_raw);
+    progress.update(&sample());
+    progress.complete(true, "redirected");
+}
 
 fn child_progress(interrupt: bool) {
     #[cfg(windows)]
@@ -256,9 +273,27 @@ fn child_progress(interrupt: bool) {
 #[test]
 fn keyboard_session() {
     if let Ok(mode) = env::var(CHILD_MODE) {
+        if mode == "redirected" {
+            redirected_progress();
+            return;
+        }
+        if mode == "finish" {
+            // Inherit only the terminal input, as in `nsyte deploy > log`.
+            // The progress listener must leave the user's keyboard alone.
+            let result = std::process::Command::new(env::current_exe().unwrap())
+                .args(KEYBOARD_TEST)
+                .env(CHILD_MODE, "redirected")
+                .stdin(std::process::Stdio::inherit())
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            let output = strip_ansi(&String::from_utf8(result.stdout).unwrap());
+            assert!(output.contains("SUCCESS: redirected"), "{output:?}");
+        }
         child_progress(mode == "interrupt");
         return;
     }
+    let home = tempfile::tempdir().unwrap();
     for (mode, exit) in [("finish", 0), ("interrupt", 130)] {
         let size = PtySize {
             rows: 30,
@@ -266,11 +301,10 @@ fn keyboard_session() {
             ..Default::default()
         };
         let mut command = CommandBuilder::new(env::current_exe().unwrap());
-        command.args([
-            "--exact",
-            "ui::progress::tests::keyboard_session",
-            "--nocapture",
-        ]);
+        command.args(KEYBOARD_TEST);
+        command.cwd(home.path());
+        command.env("HOME", home.path());
+        command.env("USERPROFILE", home.path());
         command.env(CHILD_MODE, mode);
         command.env("NO_COLOR", "1");
         command.env_remove("FORCE_COLOR");

@@ -129,6 +129,24 @@ fn unexpected(text: &str, offset: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn partial_json_escapes_only_hide_delimiters_inside_strings() {
+        // The escaped quote keeps both closing delimiters inside the title.
+        assert!(in_object(r#"{"title":"a\"]}","#));
+        assert!(!in_object(r#"{"relays":["[draft] {x}","#));
+        // A stray backslash outside a string cannot escape the array opener.
+        assert!(!in_object(r#"{"relays":\["ws://localhost","#));
+    }
+
+    #[test]
+    fn malformed_config_cannot_replay_terminal_escape_sequences() {
+        assert_eq!(
+            parse("\x1b[31mnot-json").unwrap_err(),
+            "Unexpected token in JSON at position 0"
+        );
+    }
+
     #[test]
     fn v8_syntax_diagnostics_use_javascript_locations() {
         for (text, expected) in [
@@ -163,6 +181,14 @@ mod tests {
             (
                 r#"{"a""#,
                 "Expected ':' after property name in JSON at position 4 (line 1 column 5)",
+            ),
+            (
+                r#"{"title":"Site""#,
+                "Expected ',' or '}' after property value in JSON at position 15 (line 1 column 16)",
+            ),
+            (
+                r#"{"title":"[draft] {x}","#,
+                "Expected double-quoted property name in JSON at position 23 (line 1 column 24)",
             ),
             (
                 r#"{"a" 1}"#,

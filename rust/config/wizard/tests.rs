@@ -340,3 +340,24 @@ async fn noninteractive_setup_skips_all_prompts_and_does_not_create_files() -> R
     assert!(ui.paired.borrow().is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn initialization_errors_preserve_the_underlying_exit_and_existing_file() -> Result<()> {
+    let dir = tempdir()?;
+    let file = dir.path().join("config.json");
+    let mut missing_choice = Script::default();
+    let err = initialize(&mut missing_choice, &file).await.unwrap_err();
+    assert_eq!(err.to_string(), "missing selection");
+    assert!(!file.exists());
+
+    fs::write(&file, "{")?;
+    let mut offline = Script::new(&[2, 1], &["bunker://unavailable"]);
+    offline.confirm = true;
+    offline.offline = true;
+    let err = initialize(&mut offline, &file).await.unwrap_err();
+    offline.finished();
+    assert_eq!(err.downcast_ref::<Exit>().unwrap().0, 1);
+    assert_eq!(fs::read_to_string(&file)?, "{");
+    assert!(!file.with_extension("json.backup").exists());
+    Ok(())
+}

@@ -475,14 +475,18 @@ async fn metadata_reads_head_headers_and_availability_only_includes_successful_s
 
 #[tokio::test(start_paused = true)]
 async fn consecutive_probe_failures_open_the_circuit_and_a_404_resets_it() {
-    let server = Server::statuses(&[
-        503, 200, 500, 500, 500, 500, 500, 500, 404, 503, 503, 503, 503, 503, 503, 503, 503, 503,
-    ])
-    .await;
+    let statuses = [
+        503, 200, // A retry succeeds.
+        500, 500, 500, 500, 500, 500, // Two exhausted probes.
+        404, // A missing blob resets the failure count.
+        503, 503, 429, // A rate limit on the last attempt still exhausts one probe.
+        503, 503, 503, 503, 503, 503, // Two more open the circuit.
+    ];
+    let server = Server::statuses(&statuses).await;
     let base = format!("{}failure-test", server.url);
     accelerated(async {
         assert!(head(&base, "ok").await.is_ok());
-        for status in [500, 500, 404, 503, 503, 503] {
+        for status in [500, 500, 404, 429, 503, 503] {
             let error = head(&base, "hash").await.unwrap_err();
             assert_eq!(error.to_string(), format!("HTTP {status}"));
         }
@@ -490,7 +494,7 @@ async fn consecutive_probe_failures_open_the_circuit_and_a_404_resets_it() {
         assert!(error.to_string().contains("too many previous failures"));
     })
     .await;
-    assert_eq!(server.take().len(), 18);
+    assert_eq!(server.take().len(), statuses.len());
 }
 
 fn x_event(hashes: &[String]) -> Event {
@@ -580,9 +584,14 @@ async fn diagnostics_report_unavailable_servers_missing_blobs_and_invalid_conten
 #[tokio::test(start_paused = true)]
 async fn diagnostic_timeout_uses_the_five_second_deadline() {
     let stalled = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let servers = [format!("http://{}", stalled.local_addr().unwrap())];
+    let address = stalled.local_addr().unwrap();
+    let servers = [format!("http://{address}"), format!("https://{address}/")];
     let checks = accelerated(check_servers(&servers, &[])).await;
-    assert_eq!(checks[0].error.as_deref(), Some("Timeout (5s)"));
+    assert_eq!(checks.len(), servers.len());
+    for (check, server) in checks.iter().zip(&servers) {
+        assert_eq!(&check.url, server);
+        assert_eq!(check.error.as_deref(), Some("Timeout (5s)"));
+    }
     assert!(accelerated(head(&servers[0], "hash")).await.is_err());
 }
 

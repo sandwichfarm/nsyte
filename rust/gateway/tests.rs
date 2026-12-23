@@ -81,6 +81,24 @@ impl Drop for Server {
     }
 }
 
+/// Keep the only blocking worker paused until the test has queued the
+/// operations whose order matters. This avoids timing-dependent sleeps.
+pub(super) fn with_paused_worker<F: Future<Output = ()>>(
+    test: impl FnOnce(std::sync::mpsc::Sender<()>) -> F,
+) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (release, wait) = std::sync::mpsc::channel();
+        let worker =
+            tokio::task::spawn_blocking(move || wait.recv_timeout(Duration::from_secs(10)));
+        test(release).await;
+        worker.await.unwrap().unwrap();
+    });
+}
+
 fn root() -> Site {
     Site::target(Some(NPUB), &Config::default()).unwrap()
 }
@@ -444,6 +462,29 @@ async fn explicitly_disabled_defaults_require_configured_endpoints() {
 }
 
 #[tokio::test]
+async fn fallback_flags_only_extend_the_requested_endpoint_list() {
+    let configured = Config {
+        relays: vec!["ws://localhost:9000".into()],
+        servers: vec!["http://localhost:7000".into()],
+        ..Config::default()
+    };
+    let args = Args::parse_from(["run", "--no-cache", "--use-fallback-relays"]).unwrap();
+    let relay_only = Options::new(&args, &configured, 6798).await.unwrap();
+    assert_eq!(relay_only.servers, configured.servers);
+    assert_eq!(relay_only.fallback_relays, relay_only.relays);
+    assert!(relay_only.relays.starts_with(&configured.relays));
+
+    let args = Args::parse_from(["run", "--no-cache", "--use-fallback-servers"]).unwrap();
+    let server_only = Options::new(&args, &configured, 6798).await.unwrap();
+    assert_eq!(server_only.relays, configured.relays);
+    assert!(server_only.fallback_relays.is_empty());
+    assert!(server_only.servers.starts_with(&configured.servers));
+    for server in default_servers() {
+        assert!(server_only.servers.contains(&server));
+    }
+}
+
+#[tokio::test]
 async fn startup_respects_defaults_overrides_and_command_errors() {
     let dir = tempdir().unwrap();
     let args = Args::parse_from([
@@ -635,7 +676,11 @@ async fn preview_directory_index_streaming_ranges_and_cache_validators() {
     let etag = file.headers()["etag"].clone();
     let modified = file.headers()["last-modified"].clone();
     assert_eq!(file.bytes().await.unwrap().as_ref(), data);
-    for (key, value) in [("if-none-match", etag), ("if-modified-since", modified)] {
+    for (key, value) in [
+        ("if-none-match", etag),
+        ("if-none-match", "*".parse().unwrap()),
+        ("if-modified-since", modified),
+    ] {
         let reply = server
             .get("/large.bin")
             .header(key, value)
@@ -752,6 +797,16 @@ async fn named_site_with_signed_manifest_and_compressed_variants_roundtrips_over
             sha256: "../secret".into(),
             ..FileEntry::default()
         },
+        FileEntry {
+            path: "/uppercase.txt".into(),
+            sha256: "A".repeat(64),
+            ..FileEntry::default()
+        },
+        FileEntry {
+            path: "/nonhex.txt".into(),
+            sha256: "z".repeat(64),
+            ..FileEntry::default()
+        },
     ];
     let manifest = event(&signer, "blog", 1, &files, &[&blossom.url]).await;
     let site = author(&manifest);
@@ -788,15 +843,18 @@ async fn named_site_with_signed_manifest_and_compressed_variants_roundtrips_over
             && html.contains("check-updates")
             && html.ends_with("</script></body>")
     );
-    let cached = server
-        .site(&site, "/")
-        .header("if-none-match", &etag)
-        .send()
-        .await
-        .unwrap();
-    check_security(&cached);
-    assert_eq!(cached.status(), 304);
-    assert_eq!(cached.headers()["etag"], etag);
+    for condition in [etag.to_str().unwrap(), "*"] {
+        let cached = server
+            .site(&site, "/")
+            .header("if-none-match", condition)
+            .send()
+            .await
+            .unwrap();
+        check_security(&cached);
+        assert_eq!(cached.status(), 304);
+        assert_eq!(cached.headers()["etag"], etag);
+        assert!(cached.bytes().await.unwrap().is_empty());
+    }
     for (path, enc, expected) in [
         ("/", "gzip, br", "Brotli"),
         ("/index.html", "br;q=0, gzip", "Gzip"),
@@ -846,7 +904,12 @@ async fn named_site_with_signed_manifest_and_compressed_variants_roundtrips_over
         .unwrap();
     assert_eq!(invalid.status(), 416);
     assert_eq!(invalid.headers()["content-range"], "bytes */6");
-    for path in ["/missing.bin", "/unsafe.txt"] {
+    for path in [
+        "/missing.bin",
+        "/unsafe.txt",
+        "/uppercase.txt",
+        "/nonhex.txt",
+    ] {
         let response = server.site(&site, path).send().await.unwrap();
         check_security(&response);
         assert_eq!(response.status(), 500);
@@ -1019,6 +1082,10 @@ async fn kind_10063_is_used_before_configured_mirrors_and_missing_files_are_safe
     let file = server.site(&site, "/a%20%26%20b.txt").send().await.unwrap();
     assert_eq!(file.text().await.unwrap(), "ordinary content");
     assert_eq!(requests.load(Ordering::SeqCst), 1);
+    let missing_page = server.site(&site, "/unknown.htm").send().await.unwrap();
+    assert_eq!(missing_page.status(), 404);
+    assert_eq!(missing_page.headers()["content-type"], "text/html");
+    assert!(missing_page.text().await.unwrap().contains("/unknown.htm"));
     let plain = server.site(&site, "/unknown.png").send().await.unwrap();
     assert_eq!(plain.status(), 404);
     assert_eq!(plain.text().await.unwrap(), "File not found: /unknown.png");

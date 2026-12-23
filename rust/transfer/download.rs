@@ -216,6 +216,16 @@ fn save(output: &Path, remote: &str, data: &[u8], overwrite: bool) -> Result<Out
     }
     let mut temporary = builder.tempfile_in(parent)?;
     temporary.write_all(data)?;
+    install(temporary, target, overwrite)
+}
+
+/// Commit a complete download. A competing writer may have created the destination
+/// since the existence check, but other filesystem errors must remain failures.
+fn install(
+    temporary: tempfile::NamedTempFile,
+    target: PathBuf,
+    overwrite: bool,
+) -> Result<Outcome> {
     if overwrite {
         temporary.persist(&target)?;
     } else if let Err(error) = temporary.persist_noclobber(&target) {

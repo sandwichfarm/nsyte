@@ -203,6 +203,28 @@ mod tests {
     }
 
     #[test]
+    fn files_require_both_a_path_and_a_hash_on_path_tags() {
+        let event = Event {
+            tags: serde_json::from_value(json!([
+                ["d", "site", "ignored"],
+                ["path", "/index.html", "first"],
+                ["path", "", "missing-name"],
+                ["path", "/missing-hash", ""],
+                ["path", "/truncated"],
+                ["path", "/style.css", "second", "text/css"]
+            ]))
+            .unwrap(),
+            ..Default::default()
+        };
+        let files = event.files();
+        let paths: Vec<_> = files
+            .iter()
+            .map(|file| (file.path.as_str(), file.sha256.as_str()))
+            .collect();
+        assert_eq!(paths, [("/index.html", "first"), ("/style.css", "second")]);
+    }
+
+    #[test]
     fn signed_and_unsigned_wire_round_trip() {
         let event: Event = serde_json::from_value(json!({
             "id":"id","sig":"signature","pubkey":"author","created_at":123,"kind":35128,

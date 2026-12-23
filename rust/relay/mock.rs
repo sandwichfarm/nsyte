@@ -220,3 +220,47 @@ impl Inventory {
         }
     }
 }
+
+#[tokio::test]
+async fn relay_ends_the_connection_when_a_reply_exceeds_the_write_buffer() {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::{connect_async, tungstenite::Message as Frame};
+
+    // Keep the first EOSE small enough to send. A full-size subscription ID
+    // then forces a real WebSocket write error without a TCP disconnect race.
+    let state = Shared::default();
+    let app = Router::new()
+        .route(
+            "/",
+            get(
+                |State(state): State<Shared>, upgrade: WebSocketUpgrade| async move {
+                    upgrade
+                        .write_buffer_size(0)
+                        .max_write_buffer_size(64)
+                        .on_upgrade(move |socket| serve(socket, state))
+                },
+            ),
+        )
+        .with_state(state.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/", listener.local_addr().unwrap());
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    let (mut client, _) = connect_async(url).await.unwrap();
+    let small = json!(["REQ", "first", {}]);
+    let large = json!(["REQ", "x".repeat(64), {}]);
+    client.send(Frame::text(small.to_string())).await.unwrap();
+    assert_eq!(
+        client.next().await.unwrap().unwrap(),
+        Frame::text(json!(["EOSE", "first"]).to_string())
+    );
+    client.send(Frame::text(large.to_string())).await.unwrap();
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(2), client.next())
+        .await
+        .unwrap();
+    assert!(matches!(
+        closed,
+        None | Some(Err(_)) | Some(Ok(Frame::Close(_)))
+    ));
+    assert_eq!(state.lock().unwrap().frames, [small, large]);
+    server.abort();
+}

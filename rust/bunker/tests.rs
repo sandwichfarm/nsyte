@@ -262,6 +262,24 @@ async fn removal_requires_confirmation_and_logout_is_best_effort() -> Result<()>
     notified.set(false);
     cmd.remove(OTHER, logout).await?;
     assert!(!notified.get());
+    assert!(out.take().contains("No bunker found with pubkey"));
+    // Removing a session outside a project, or from a project using another
+    // account, must not offer to change the project configuration.
+    write_project(&project, Some(OTHER))?;
+    for in_project in [true, false] {
+        if !in_project {
+            fs::remove_file(&project)?;
+        }
+        let before = fs::read(&project).ok();
+        notified.set(false);
+        cmd.store.put(USER, &saved()).await?;
+        out.append(Reply::Confirm(true));
+        cmd.remove(USER, logout).await?;
+        assert!(notified.get());
+        assert!(cmd.store.get(USER).await?.is_none());
+        assert_eq!(fs::read(&project).ok(), before);
+        assert!(!out.take().contains("Remove it from project configuration?"));
+    }
     write_project(&project, Some(USER))?;
     cmd.store.put(USER, &saved()).await?;
     out.append(Reply::Cancel);
@@ -277,7 +295,6 @@ async fn removal_requires_confirmation_and_logout_is_best_effort() -> Result<()>
         config::read(&project)?.unwrap().bunker_pubkey.as_deref(),
         Some(USER)
     );
-    assert!(out.take().contains("No bunker found with pubkey"));
     Ok(())
 }
 
@@ -318,6 +335,14 @@ async fn public_api_in_a_private_home() -> Result<()> {
     if let Some(home) = env::var_os(CHILD) {
         assert_eq!(env::var_os("HOME"), Some(home));
         assert_eq!(env::var("NSYTE_TEST_MODE")?, "true");
+        // A visible prompt requires both streams to be terminals. Even a
+        // default-yes question must decline when output is redirected.
+        if io::stdin().is_terminal() {
+            assert!(!io::stdout().is_terminal());
+            assert!(!Console.confirm(USE_PROJECT, true)?);
+            assert_eq!(list().await?, [REMOTE, USER]);
+            return Ok(());
+        }
         let value = saved();
         assert!(list().await?.is_empty());
         assert!(lookup(USER).await?.is_none());
@@ -352,10 +377,20 @@ async fn public_api_in_a_private_home() -> Result<()> {
     for key in ["HOME", "USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", CHILD] {
         command.env(key, dir.path());
     }
-    let result = command.output()?;
-    let output = String::from_utf8_lossy(&result.stdout);
-    assert!(result.status.success(), "{output}");
-    assert!(output.contains("1 passed"));
+    let check = |command: &mut Command| -> Result<()> {
+        let result = command.output()?;
+        let output = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success(), "{output}");
+        assert!(output.contains("1 passed"));
+        Ok(())
+    };
+    check(&mut command)?;
+    #[cfg(unix)]
+    {
+        let tty = portable_pty::native_pty_system().openpty(Default::default())?;
+        let input = fs::File::open(tty.master.tty_name().unwrap())?;
+        check(command.stdin(input))?;
+    }
     Ok(())
 }
 
@@ -383,15 +418,19 @@ async fn stale_and_inaccessible_index_entries_do_not_hide_working_accounts() -> 
     let store = Store::isolated(dir.path(), Some(chain))?;
     store.index("missing").await?;
     store.index("locked").await?;
+    store.put("legacy-name", &saved()).await?;
     store.put(USER, &saved()).await?;
     let cmd = Commands {
         store,
         project: &project,
         terminal: &out,
     };
+    assert_eq!(cmd.resolve_account(OTHER).await?, OTHER);
     cmd.list().await?;
     let text = out.take();
     assert!(text.contains("locked... (Corrupted or invalid nbunksec)"));
+    assert!(text.contains("- legacy-name...\n  Relays:"));
+    assert_eq!(text.matches("Pubkey:").count(), 1);
     assert!(!text.contains("missing..."));
     assert!(text.contains("Relays: wss://relay.invalid"));
     Ok(())

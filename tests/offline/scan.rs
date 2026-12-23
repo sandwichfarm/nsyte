@@ -164,6 +164,28 @@ fn scan_in_a_pipe_limits_rows_and_verbose_locations_without_waiting_for_a_key() 
 }
 
 #[test]
+fn closed_input_and_noninteractive_display_never_prompt_outside_ci() {
+    let project = Project::new();
+    let values: String = (1..=12).map(|i| format!("TOKEN=example-{i}\n")).collect();
+    project.write("site/config.ini", values);
+    for mode in ["interactive", "non-interactive"] {
+        let output = project
+            .command(&["scan", "site"])
+            .env_remove("CI")
+            .env("NSITE_DISPLAY_MODE", mode)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{mode}: {text}");
+        assert!(output.stderr.is_empty());
+        assert!(text.contains("12 things to review"));
+        assert_eq!(text.matches("  MED ").count(), 10);
+        assert!(text.contains("… 2 more — run with -v to list everything"));
+        assert!(!text.contains("any other key"));
+    }
+}
+
+#[test]
 fn low_level_scan_redacts_nostr_patterns_and_the_entire_bunker_query() {
     let project = Project::new();
     // Inert pattern matches only. Neither string has a valid checksum.

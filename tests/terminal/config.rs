@@ -202,6 +202,7 @@ fn config_editor_adds_normalizes_and_removes_relay_entries() {
     tty.send("q");
     tty.expect("Save before exiting?");
     tty.send(ENTER);
+    tty.expect("Configuration saved successfully");
     tty.exit(0);
     assert_eq!(
         read_json(&dir.path().join(CONFIG))["relays"],
@@ -242,7 +243,9 @@ fn config_editor_validates_profile_properties_and_refuses_an_invalid_save_on_exi
     tty.expect("Property deleted");
     tty.send(ENTER);
     tty.expect("Enter property name:");
-    tty.send("name\r");
+    tty.send(ENTER);
+    tty.expect("Invalid property name");
+    tty.send_unbuffered("name\r");
     tty.expect("Enter value for name:");
     tty.send("Field Notes\r");
     tty.expect("Property added");
@@ -330,4 +333,15 @@ fn config_editor_sets_a_fallback_without_changing_the_root_site() {
     let config = read_json(&dir.path().join(CONFIG));
     assert_eq!(config["fallback"], "404.html");
     assert_eq!(config.get("id"), Some(&Value::Null));
+}
+
+#[test]
+fn init_reports_an_unreadable_custom_path_without_modifying_the_project() {
+    let dir = project(json!({"relays":[], "servers":[]}));
+    let path = dir.path().join(CONFIG);
+    let initial = fs::read(&path).unwrap();
+    let tty = Terminal::start(dir.path(), &["init", "--config", ".nsite"]);
+    let output = tty.exit(1);
+    assert!(output.contains("Error initializing project: Failed to read project file: .nsite"));
+    assert_eq!(fs::read(path).unwrap(), initial);
 }

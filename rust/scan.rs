@@ -132,15 +132,17 @@ fn scan_directory(dir: &Path, level: Level) -> Result<Report> {
     Ok(scan_files(dir, entries, level))
 }
 
-fn can_read_key() -> bool {
-    !ui::non_interactive()
+/// Both expansion and approval require an interactive session. A redirected
+/// stdin must never turn a piped response into consent to publish a finding.
+fn can_read_key(args: &Args) -> bool {
+    !args.flag("non-interactive")
+        && !ui::non_interactive()
         && std::env::var_os("CI").unwrap_or_default().is_empty()
         && io::stdin().is_terminal()
         && io::stdout().is_terminal()
 }
 
 fn read_key() -> io::Result<u8> {
-    let _raw = ui::RawMode::enter()?;
     let mut key = [0; 8];
     let bytes = io::stdin().read(&mut key)?;
     Ok(key[..bytes].first().copied().unwrap_or_default())
@@ -179,12 +181,16 @@ fn display(args: &Args, report: &Report, deploy: bool) -> Result<()> {
         verbose: args.flag("verbose"),
         deploy,
     };
-    let expand: fn(&mut dyn Write, usize) -> Result<bool> =
-        if !args.flag("non-interactive") && can_read_key() {
-            |out, hidden| prompt_expand(out, hidden, read_key)
-        } else {
-            |_, _| Ok(false)
-        };
+    let expand: fn(&mut dyn Write, usize) -> Result<bool> = if can_read_key(args) {
+        |out, hidden| {
+            // Acquire raw mode before the key hint becomes visible so
+            // an immediate Ctrl-C is read as a key instead of a signal.
+            let _raw = ui::RawMode::enter()?;
+            prompt_expand(out, hidden, read_key)
+        }
+    } else {
+        |_, _| Ok(false)
+    };
     report.write(&mut io::stdout().lock(), view, expand)
 }
 
@@ -272,11 +278,9 @@ pub async fn preflight(args: &Args, dir: &Path, files: &[FileEntry]) -> Result<(
     }
     status.clear();
     display(args, &report, true)?;
-    review(
-        &report,
-        !args.flag("non-interactive") && can_read_key(),
-        &mut |prompt| crate::config::prompt::confirm(prompt, false),
-    )
+    review(&report, can_read_key(args), &mut |prompt| {
+        crate::config::prompt::confirm(prompt, false)
+    })
 }
 
 #[cfg(test)]

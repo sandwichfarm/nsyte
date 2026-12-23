@@ -107,6 +107,10 @@ async fn load(
     {
         return Some(latest.event);
     }
+    // Cache-only reads need neither a timer nor a running network driver.
+    if local.is_none() && relays.is_empty() {
+        return None;
+    }
     tokio::time::timeout(timeout, async {
         if let Some(cache) = local
             && let Some(event) = cache.read(&filter).await
@@ -375,6 +379,31 @@ mod tests {
             display_name(author).await,
             ui::truncate_hash(&npub(author).unwrap())
         );
+        relay::close().await;
+    }
+
+    #[test]
+    fn cache_only_discovery_tolerates_an_unavailable_runtime() {
+        use futures_util::FutureExt;
+        // The relay cache is per Tokio runtime. An offline reader outside a
+        // runtime should see a cache miss without setting up a network timeout.
+        assert_eq!(
+            load(PUBKEY, 0, LOOKUP_TIMEOUT, None, &[]).now_or_never(),
+            Some(None)
+        );
+    }
+
+    #[tokio::test]
+    async fn non_successful_nip11_response_disables_local_subscriptions() {
+        let relay = MockRelay::start(Vec::new()).await;
+        // The fixture only serves NIP-11 at the root, so this path returns 404.
+        let local = LocalRelay::new(&format!("{}missing", relay.url()));
+        assert_eq!(
+            load(PUBKEY, 0, LOOKUP_TIMEOUT, Some(&local), &[]).await,
+            None
+        );
+        assert_eq!(local.available.get(), Some(&false));
+        assert!(relay.frames().is_empty());
         relay::close().await;
     }
 

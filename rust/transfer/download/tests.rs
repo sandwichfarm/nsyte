@@ -95,6 +95,54 @@ fn save_never_clobbers_a_concurrent_writer_and_does_not_follow_untrusted_paths()
     }
 }
 
+#[test]
+fn removed_destination_during_install_is_an_error_and_cleans_up_the_temporary_file() {
+    let dir = tempdir().unwrap();
+    let output = dir.path().join("site");
+    fs::create_dir(&output).unwrap();
+    let mut temporary = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+    temporary.write_all(b"download").unwrap();
+    let path = temporary.path().to_owned();
+
+    // Simulate another process removing the destination between the write and rename.
+    let target = output.join("index.html");
+    fs::remove_dir(&output).unwrap();
+    let error = install(temporary, target, false).unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<tempfile::PersistError>()
+            .unwrap()
+            .error
+            .kind(),
+        ErrorKind::NotFound
+    );
+    drop(error);
+    assert!(!path.exists());
+    assert!(!output.exists());
+}
+
+#[tokio::test]
+async fn first_skipped_file_sets_the_summary_directory_even_when_the_next_file_is_saved() {
+    let dir = tempdir().unwrap();
+    let existing = dir.path().join("assets");
+    fs::create_dir(&existing).unwrap();
+    fs::write(existing.join("logo.svg"), b"local").unwrap();
+    let files = [
+        entry("/assets/logo.svg", b"remote"),
+        entry("/index.html", b"page"),
+    ];
+    let server = serve(Router::new().fallback(|| async { "page" })).await;
+    let report = download_files(&files, &[server], dir.path(), false, false).await;
+    assert_eq!(report.skipped.len(), 1);
+    assert_eq!(report.saved.len(), 1);
+    assert_eq!(fs::read(existing.join("logo.svg")).unwrap(), b"local");
+    assert_eq!(fs::read(dir.path().join("index.html")).unwrap(), b"page");
+    assert!(
+        ui::strip_ansi(&report.summary())
+            .ends_with(&format!("📂 Files saved to: {}", existing.display()))
+    );
+}
+
 #[tokio::test]
 async fn batches_three_at_a_time_and_keeps_manifest_order_in_report() {
     let root = tempdir().unwrap();
@@ -162,6 +210,19 @@ async fn batches_three_at_a_time_and_keeps_manifest_order_in_report() {
     ));
     assert!(summary.contains("   ../escape: Unsafe file path"));
     assert!(summary.ends_with(&format!("📂 Files saved to: {}", root.path().display())));
+}
+
+#[tokio::test]
+async fn first_failed_entry_keeps_the_default_download_directory_in_the_footer() {
+    let root = tempdir().unwrap();
+    let entries = [entry("../escape", b"private"), entry("/page", b"content")];
+    let server = serve(Router::new().fallback(|| async { "content" })).await;
+    let report = download_files(&entries, &[server], root.path(), false, false).await;
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.saved.len(), 1);
+    assert_eq!(fs::read(root.path().join("page")).unwrap(), b"content");
+    // The Deno summary uses results[0].savedPath, even after a later success.
+    assert!(ui::strip_ansi(&report.summary()).ends_with("📂 Files saved to: ./downloads"));
 }
 
 #[tokio::test]

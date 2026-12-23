@@ -652,7 +652,9 @@ async fn live_named_incremental_deploy_then_sync_then_force() {
     .unwrap();
     assert_eq!(server.state().puts.len(), 2);
     assert_eq!(server.state().heads.len(), 5);
-    run(&input.with("sync", "true")).await.unwrap();
+    run(&input.with("sync", "true").with("non-interactive", "false"))
+        .await
+        .unwrap();
     assert_eq!(server.state().puts.len(), 2, "both are present");
     run(&input.with("force", "true").with("sync", "true"))
         .await
@@ -699,6 +701,48 @@ async fn secrets_are_reviewed_before_upload_and_metadata_only_runs_follow_the_li
     assert_eq!(server.state().puts.len(), 1);
     assert_eq!(relay.published().len(), 2);
     relay::close().await;
+}
+
+#[tokio::test]
+async fn empty_sync_and_force_publish_only_requested_metadata() {
+    let dir = tempdir().unwrap();
+    let server = Server::start().await;
+    for action in ["sync", "force"] {
+        let relay = MockRelay::start(vec![]).await;
+        let input = live(dir.path(), &relay, &[&server])
+            .with("name", "catalog")
+            .with("publish-app-handler", "true")
+            .with("handler-kinds", "1")
+            .with(action, "true");
+        let signer = auth::from_secret(input.get("sec").unwrap()).await.unwrap();
+        let existing = manifest::site(
+            &[fixture("/index.html", b"already deployed")],
+            &Config {
+                id: Some("catalog".into()),
+                relays: relay.relays(),
+                ..Config::default()
+            },
+            1,
+        );
+        relay.replace(vec![signer.sign(&existing).await.unwrap()]);
+
+        run(&input).await.unwrap();
+        let checked_site = relay
+            .frames()
+            .iter()
+            .any(|frame| frame[0] == "REQ" && frame[2]["#d"] == json!(["catalog"]));
+        assert_eq!(checked_site, action == "sync", "{action}");
+        let events = relay.published();
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].kind, 31990,
+            "never replace the remote site with an empty manifest"
+        );
+        assert_eq!(events[0].tag("d"), Some("catalog"));
+        assert!(server.state().heads.is_empty());
+        assert!(server.state().puts.is_empty());
+        relay::close().await;
+    }
 }
 
 #[tokio::test]
@@ -872,6 +916,12 @@ fn summary_distinguishes_unavailable_servers_partial_results_and_skips() {
         file: fixture(path, b"txt"),
         servers,
     };
+    let pending = make("/pending", vec![]);
+    assert!(!pending.success(), "no server has confirmed the upload");
+    assert!(
+        !pending.skipped(),
+        "no server has reported an existing blob"
+    );
     let files = vec![
         make(
             "/a",
@@ -989,7 +1039,10 @@ async fn fallback_reads_are_opt_in_and_never_change_publication_targets() {
     let primary = MockRelay::start(vec![]).await;
     let fallback = MockRelay::start(vec![]).await;
     let basic = args();
-    let use_defaults = basic.with("use-fallbacks", "true");
+    let fallback_options = [
+        basic.with("use-fallbacks", "true"),
+        basic.with("use-fallback-relays", "true"),
+    ];
     let mut state = deploy(&basic).await;
     state.relays = primary.relays();
     state.config.relays = primary.relays();
@@ -1006,12 +1059,14 @@ async fn fallback_reads_are_opt_in_and_never_change_publication_targets() {
     fallback.replace(vec![event]);
     assert!(state.remote(&fallback.relays()).await.is_empty());
     assert!(fallback.frames().is_empty());
-    state.args = &use_defaults;
-    let remote = state.remote(&fallback.relays()).await;
-    assert_eq!(remote.len(), 1);
-    assert_eq!(remote[0].sha256, local.sha256);
-    assert_eq!(state.relays, primary.relays());
-    assert_eq!(state.config.relays, primary.relays());
+    for options in &fallback_options {
+        state.args = options;
+        let remote = state.remote(&fallback.relays()).await;
+        assert_eq!(remote.len(), 1);
+        assert_eq!(remote[0].sha256, local.sha256);
+        assert_eq!(state.relays, primary.relays());
+        assert_eq!(state.config.relays, primary.relays());
+    }
     assert!(
         state
             .report_remote(Err(anyhow::anyhow!("timeout")))

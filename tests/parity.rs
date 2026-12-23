@@ -72,6 +72,10 @@ fn version_formats_and_no_argument_help() {
     );
     assert_eq!(cli(&["-V"]).stdout, format!("{VERSION}\n").as_bytes());
     assert_eq!(cli(&[]).stdout, cli(&["--help"]).stdout);
+    assert_eq!(
+        cli(&["--help", "--version"]).stdout,
+        cli(&["--help"]).stdout
+    );
     assert_eq!(cli(&["bunker"]).stdout, cli(&["bunker", "--help"]).stdout);
     assert_eq!(
         cli(&["--help", "bunker", "connect"]).stdout,
@@ -81,6 +85,40 @@ fn version_formats_and_no_argument_help() {
         cli(&["--config", "other.json", "deploy", "--help"]).stdout,
         cli(&["dpl", "-h"]).stdout
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn version_remains_available_after_the_working_directory_disappears() {
+    let home = tempfile::tempdir().unwrap();
+    let cwd = home.path().join("gone");
+    std::fs::create_dir(&cwd).unwrap();
+    // Remove only this child's empty directory before starting nsyte.
+    // A failed cwd lookup must not block a command that needs no project.
+    let output = Command::new("/bin/sh")
+        .args(["-c", r#"rmdir "$1" && exec "$2" --version"#, "test"])
+        .arg(&cwd)
+        .arg(BIN)
+        .current_dir(&cwd)
+        .env("HOME", home.path())
+        .env("NSYTE_TEST_MODE", "true")
+        .env("NSYTE_DISABLE_KEYCHAIN", "true")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, format!("nsyte {VERSION}\n").as_bytes());
+    assert!(!cwd.exists());
+}
+
+#[test]
+fn negative_flags_and_variadic_accounts_preserve_their_diagnostics() {
+    let duplicate = cli(&["deploy", "--no-config", "--no-config", "site"]);
+    assert_eq!(duplicate.status.code(), Some(1));
+    assert!(visible(&duplicate.stderr).contains("Option \"--no-config\" can only occur once"));
+    // Both arguments reach the account validator.
+    let migration = cli(&["bunker", "migrate", &"1".repeat(64), "bad-account"]);
+    assert_eq!(migration.status.code(), Some(1));
+    assert!(visible(&migration.stderr).contains("Invalid pubkey format: bad-account"));
 }
 
 #[test]
@@ -162,6 +200,10 @@ fn compatibility_aliases_warn_before_dispatch() {
         ),
         (&["purge", "--dry-run", "--yes"], "purge", "delete"),
     ] {
+        assert_eq!(
+            cli(&[alias, "--help"]).stdout,
+            cli(&[command, "--help"]).stdout
+        );
         let result = cli(args);
         let stdout = visible(&result.stdout);
         assert!(

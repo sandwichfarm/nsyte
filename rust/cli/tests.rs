@@ -83,6 +83,10 @@ fn invalid_options_never_dispatch_or_log_secrets() {
             "can only occur once",
         ),
         (
+            &["snapshot", "--no-title", "--no-title"],
+            "Option \"--no-title\" can only occur once",
+        ),
+        (
             &["snapshot", "--title", "example", "--no-title"],
             "can only occur once",
         ),

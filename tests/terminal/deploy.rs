@@ -138,6 +138,20 @@ async fn unchanged_deployment_can_cancel_instead_of_resyncing() {
     tty.send(ENTER);
     tty.exit(0);
     assert!(relay.state.lock().unwrap().published.is_empty());
+
+    // A verbose terminal displays the sync guidance without the interactive
+    // menu, even when signing still requires the key setup prompt.
+    let mut existing = read_json(&dir.path().join(CONFIG));
+    existing["gatewayHostnames"] = json!(["sites.example.org"]);
+    fs::write(dir.path().join(CONFIG), existing.to_string()).unwrap();
+    let mut verbose =
+        Terminal::with_relay(dir.path(), &["deploy", "public", "--verbose"], &relay.url);
+    enter_test_key(&mut verbose);
+    let output = verbose.exit(1);
+    assert!(output.contains("No new files to upload. Use --sync"));
+    assert!(!output.contains("No new files detected"));
+    assert_eq!(read_json(&dir.path().join(CONFIG)), existing);
+    assert!(relay.state.lock().unwrap().published.is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

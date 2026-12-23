@@ -368,6 +368,30 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn listing_skips_a_file_removed_after_enumeration() {
+        crate::gateway::tests::with_paused_worker(|release| async move {
+            let dir = tempfile::tempdir().unwrap();
+            let removed = dir.path().join("removed.html");
+            std::fs::write(&removed, b"old").unwrap();
+            std::fs::write(dir.path().join("kept.html"), b"new").unwrap();
+
+            // Tokio reads the directory on the blocking worker. Queue the
+            // removal next and only resume the listing after it finishes.
+            // Unix obtains metadata separately for each directory entry.
+            let page = listing(dir.path(), "");
+            tokio::pin!(page);
+            assert!(futures_util::poll!(&mut page).is_pending());
+            let deletion = tokio::task::spawn_blocking(move || std::fs::remove_file(removed));
+            release.send(()).unwrap();
+            deletion.await.unwrap().unwrap();
+            let html = page.await.unwrap();
+            assert!(html.contains("kept.html"));
+            assert!(!html.contains("removed.html"));
+        });
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
     async fn preview_never_opens_special_files() {
         let dir = tempfile::tempdir().unwrap();

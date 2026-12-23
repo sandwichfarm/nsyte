@@ -185,6 +185,10 @@ fn multi_selection_and_live_filters_retain_real_paths_and_empty_results_are_safe
     state.key(Enter, SMALL);
     assert!(text(&state, WIDE).contains("(filtered: PICS/)"));
     assert!(text(&state, WIDE).contains("Filtered: PICS/"));
+    state.status = ui::yellow("Checking visible files... 1/2");
+    let checking = text(&state, WIDE);
+    assert!(checking.contains("Checking visible files... 1/2"));
+    assert!(!checking.contains("Filtered: PICS/"));
     state.key(Esc, SMALL);
     assert_eq!(state.rows.len(), 8);
     type_text(&mut state, "/03030303");
@@ -265,6 +269,10 @@ fn list_details_and_legend_use_stable_symbols_highlighting_and_real_screen_colum
     assert!(!rendered(&state, WIDE).screen().hide_cursor());
     state.key(Esc, SMALL);
     state.deleting.insert(state.current().unwrap().path.clone());
+    for code in [Delete, Backspace] {
+        assert!(matches!(state.key(code, SMALL), Action::Render));
+        assert!(matches!(state.mode, Mode::List));
+    }
     assert!(text(&state, WIDE).contains("é.png"));
     for cols in [1, 3, 10, 23, 40, 80] {
         for rows in [1, 2, 4, 8, 24] {
@@ -273,6 +281,120 @@ fn list_details_and_legend_use_stable_symbols_highlighting_and_real_screen_colum
                 assert!(ui::width(line) <= cols as usize);
             }
         }
+    }
+}
+
+// Match the 166 × 32 Deno recording of three loopback relays and three mirrors.
+fn check_reference_highlight(color: bool) {
+    use vt100::Color;
+
+    let size = Size::new(166, 32);
+    let mut state = fixture();
+    state.site = "Field Notes".into();
+    state.npub =
+        resolve::npub("4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa").unwrap();
+    state.relays = (52486..=52488)
+        .map(|p| format!("ws://127.0.0.1:{p}/"))
+        .collect();
+    state.servers = (52489..=52491)
+        .map(|p| format!("http://127.0.0.1:{p}"))
+        .collect();
+    for (file, path) in state.files.iter_mut().zip([
+        "/about.html",
+        "/assets/css/print.css",
+        "/assets/css/site.css",
+        "/assets/icons/compass.svg",
+        "/sitemap.xml",
+    ]) {
+        file.path = path.into();
+        file.relays.clone_from(&state.relays);
+        file.servers.clone_from(&state.servers);
+    }
+    state.focus = 0;
+    state.rebuild();
+    state.key(Down, size);
+    assert_eq!(state.current().unwrap().path, "/assets/css/print.css");
+    let list = rendered(&state, size);
+    let header = list.screen().rows(0, 166).next().unwrap();
+    let prefix = concat!(
+        "nsyte browse [npub1fu64hh9...gy4eg9] • Field Notes ",
+        "▲ 127.0.0.1:52486 ▼ 127.0.0.1:52487 ▲ 127.0.0.1:52488 ",
+    );
+    state.key(Char(' '), size);
+    state.key(Down, size);
+    let selected = rendered(&state, size);
+    if color {
+        assert_eq!(header, format!("{prefix}■ 127.0.0.1:5248..."));
+        assert_eq!(list.screen().cell(0, 52).unwrap().fgcolor(), Color::Idx(8));
+        for (frame, shade) in [(&list, 5), (&selected, 13)] {
+            assert_eq!(
+                frame.screen().cell(6, 105).unwrap().bgcolor(),
+                Color::Idx(shade)
+            );
+            assert_eq!(
+                frame.screen().cell(6, 106).unwrap().bgcolor(),
+                Color::Default
+            );
+        }
+    } else {
+        assert_eq!(
+            header,
+            format!("{prefix}■ 127.0.0.1:52489 ● 127.0.0.1:52490 ◆ 127.0.0.1:52491")
+        );
+        assert_eq!(list.screen().cell(6, 7).unwrap().contents(), ">");
+        assert_eq!(selected.screen().cell(6, 7).unwrap().contents(), "*");
+    }
+    state.key(Enter, size);
+    assert_eq!(text(&state, size).lines().next().unwrap(), header);
+    state.key(Esc, size);
+    type_text(&mut state, "/print");
+    state.key(Enter, size);
+    assert_eq!(text(&state, size).lines().next().unwrap(), header);
+}
+
+#[test]
+fn highlighted_rows_distinguish_focus_from_selection_with_and_without_color() -> Result<()> {
+    use std::{env, process::Command};
+
+    // The style palette is initialized once per process. Isolate each color
+    // preference without changing the environment of concurrently running tests.
+    const CASE: &str = "NSYTE_TEST_BROWSE_COLORS";
+    if let Ok(case) = env::var(CASE) {
+        check_reference_highlight(case == "color");
+        return Ok(());
+    }
+    for (case, force) in [("plain", ""), ("color", "1")] {
+        let result = Command::new(env::current_exe()?)
+            .args([
+                "--exact",
+                "browse::tests::highlighted_rows_distinguish_focus_from_selection_with_and_without_color",
+            ])
+            .env(CASE, case)
+            .env("NO_COLOR", "1")
+            .env("FORCE_COLOR", force)
+            .output()?;
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(result.status.success(), "{stdout}");
+        assert!(stdout.contains("1 passed"));
+    }
+    Ok(())
+}
+
+#[test]
+fn endpoint_credentials_are_hidden_in_the_legend_and_source_lists() {
+    let mut state = fixture();
+    state.relays = vec!["wss://user:private@relay.example".into()];
+    state.servers = vec!["https://store?token=hidden".into()];
+    state.files[0].relays.clone_from(&state.relays);
+    state.files[0].servers.clone_from(&state.servers);
+    for mode in [Mode::List, Mode::Detail] {
+        state.mode = mode;
+        let frame = text(&state, WIDE);
+        assert!(!frame.contains("private"));
+        assert!(!frame.contains("token"));
+        assert!(!frame.contains("hidden"));
+        assert!(frame.contains("[redacted URL]"));
+        assert!(frame.contains("store"));
     }
 }
 
@@ -315,6 +437,27 @@ fn hostile_metadata_and_terminal_controls_never_escape_their_line() {
     assert!(frame.contains("�[2Jhost�name"));
     assert!(frame.contains("�]0;owned�.txt"));
     assert!(frame.contains("[a�b]"));
+}
+
+#[test]
+fn filters_accept_unicode_and_reject_terminal_controls_while_credentials_require_ascii() {
+    let mut state = fixture();
+    type_text(&mut state, "/é\t\x1b");
+    assert_eq!(state.filter, "é");
+    assert_eq!(state.current().unwrap().path, "/a/pics/é.png");
+    state.key(Esc, SMALL);
+
+    state.key(Delete, SMALL);
+    type_text(&mut state, "y é\tes");
+    assert!(matches!(&state.mode, Mode::Confirm(value) if value == "y es"));
+    state.key(Esc, SMALL);
+
+    state.mode = Mode::AuthMenu;
+    type_text(&mut state, "1ab é\tcd");
+    let Action::Authenticate(value) = state.key(Enter, SMALL) else {
+        panic!("expected masked credentials");
+    };
+    assert_eq!(value.as_str(), "abcd");
 }
 
 #[test]
@@ -597,6 +740,8 @@ async fn existing_key_entry_is_always_hidden_and_generated_keys_require_acknowle
     let mut input = keys(
         [Down, Down, Enter, Char('x'), Enter]
             .into_iter()
+            .chain(events("nsec1badchecksum"))
+            .chain([Enter, Char(' '), Char('é')])
             .chain(events(&private))
             .chain([Enter]),
     );
@@ -612,6 +757,7 @@ async fn existing_key_entry_is_always_hidden_and_generated_keys_require_acknowle
     );
     let frame = String::from_utf8_lossy(&out);
     assert!(frame.contains("Invalid private key"));
+    assert!(!frame.contains("nsec1badchecksum"));
     assert!(!frame.contains(&private));
     let mut vt = vt100::Parser::new(WIDE.rows as _, WIDE.cols as _, 0);
     vt.process(&out);
@@ -826,6 +972,24 @@ impl Drop for BlobServer {
     fn drop(&mut self) {
         self.task.abort();
     }
+}
+
+#[tokio::test]
+async fn server_discovery_failure_does_not_replace_an_active_deletion_status() {
+    let mut state = fixture();
+    let (tx, mut rx) = mpsc::channel(1);
+    let relays = ["file:///invalid".to_owned()];
+    let author = state.current().unwrap().event.pubkey.clone();
+    Checks::new(&state, WIDE)
+        .run(&relays, &author, &[], tx)
+        .await;
+    state.deleting.insert(state.current().unwrap().path.clone());
+    state.status = ui::yellow("Deleting 1 file...");
+    rx.recv().await.unwrap().apply(&mut state, true);
+    assert!(state.servers.is_empty());
+    assert_eq!(strip_ansi(&state.status), "Deleting 1 file...");
+    assert!(rx.recv().await.is_none());
+    relay::close().await;
 }
 
 #[tokio::test]
@@ -1127,6 +1291,51 @@ async fn empty_and_multi_site_sessions_support_back_and_identity_switch_without_
 }
 
 #[tokio::test]
+async fn a_valid_key_for_another_owner_cannot_authorize_deletion() {
+    let (owner, _, mut file) = deletion_fixture().await;
+    let relay = MockRelay::start(vec![]).await;
+    file.relays = relay.relays();
+    let mut state = State::new(
+        vec![file],
+        resolve::npub(owner.pubkey()).unwrap(),
+        "Root Site".into(),
+        false,
+    );
+    let other = secret();
+    let (mut script, mut input) = Script::new(vec![
+        ("Ready (no blossom servers)", vec![Delete]),
+        ("including unselected files", events("yes").collect()),
+        (
+            "Authentication required for deletion",
+            std::iter::once(Char('1'))
+                .chain(events(&other))
+                .chain([Enter])
+                .collect(),
+        ),
+        ("check the key and site owner", vec![Esc, Char('q')]),
+    ]);
+    let mut terminal = Terminal::new(WIDE, &mut input, &mut script);
+    let result = timeout(
+        Duration::from_secs(8),
+        view(
+            &mut terminal,
+            &mut state,
+            &prompt_identity(owner.pubkey()),
+            &relay.relays(),
+            &root_site(),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    script.assert_complete();
+    assert_eq!(result, ViewExit::Back);
+    assert_eq!(state.files.len(), 1);
+    assert!(relay.published().is_empty());
+    relay::close().await;
+}
+
+#[tokio::test]
 async fn browse_authentication_retry_and_delete_keep_navigation_responsive() {
     let private = secret();
     let signer = auth::from_secret(&private).await.unwrap();
@@ -1134,13 +1343,19 @@ async fn browse_authentication_retry_and_delete_keep_navigation_responsive() {
         &signer,
         ROOT_KIND,
         1000,
-        &[&["path", "/index.html", "abcdef"]],
+        &[
+            &["path", "/index.html", "abcdef"],
+            &["path", "/style.css", "123456"],
+        ],
     )
     .await;
     let relay = MockRelay::start(vec![manifest]).await;
     let (mut script, mut input) = Script::new(vec![
         ("Ready (no blossom servers)", vec![Enter]),
-        ("Any key Back to list", vec![Esc, Delete]),
+        (
+            "Any key Back to list",
+            vec![Esc, Char(' '), Down, Char(' '), Delete],
+        ),
         ("including unselected files", events("yes").collect()),
         (
             "Authentication required for deletion",
@@ -1154,9 +1369,12 @@ async fn browse_authentication_retry_and_delete_keep_navigation_responsive() {
                 .collect(),
         ),
         ("including unselected files", events("Yes").collect()),
+        // Keep this session alive until the verified result arrives. A
+        // duplicate delete, identity switch or quit must not interrupt it.
+        ("Deleting 2 files...", vec![Char('q'), Char('i'), Delete]),
         ("Verifying...", vec![Enter]),
         ("Any key Back to list", vec![Esc]),
-        ("still exist on all relays", vec![Char('q')]),
+        ("2 files still exist on all relays", vec![Char('q')]),
     ]);
     let mut terminal = Terminal::new(WIDE, &mut input, &mut script);
     let result = timeout(
@@ -1223,6 +1441,9 @@ fn short_status_rows_and_disappearing_detail_items_do_not_leave_a_stale_mode() {
     state.files.clear();
     state.rebuild();
     assert!(matches!(state.mode, Mode::List));
+    let empty = text(&state, WIDE);
+    assert!(empty.contains("[/]"));
+    assert!(!empty.contains("┐"));
 }
 
 #[tokio::test]
@@ -1264,6 +1485,19 @@ async fn prompted_sessions_are_reused_and_stored_bunkers_are_resolved_on_demand(
                 .pubkey(),
             signer.pubkey()
         );
+    }
+}
+
+#[tokio::test]
+async fn closing_the_view_before_server_discovery_prevents_head_requests() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let servers = [format!("http://{}", listener.local_addr().unwrap())];
+    let (tx, rx) = mpsc::channel(1);
+    drop(rx);
+    let checks = Checks::new(&fixture(), WIDE);
+    tokio::select! {
+        _ = checks.run(&[], "", &servers, tx) => {}
+        _ = listener.accept() => panic!("a closed view still contacted the server"),
     }
 }
 
@@ -1350,6 +1584,23 @@ async fn closing_the_screen_during_sync_stops_the_session_and_propagates_an_io_e
         .unwrap_err();
         assert_eq!(error.to_string(), "terminal closed");
     }
+    relay::close().await;
+}
+
+#[tokio::test]
+async fn a_path_without_relay_provenance_keeps_its_shared_manifest_visible() {
+    let (signer, _, mut file) = deletion_fixture().await;
+    let responding = MockRelay::start(vec![]).await;
+    let mut cached = file.clone();
+    cached.path = "/b".into();
+    file.relays = responding.relays();
+    let state = outcome(vec![file, cached], &signer).await;
+    assert_eq!(state.files.len(), 2);
+    assert_eq!(state.selected.len(), 2);
+    assert_eq!(
+        strip_ansi(&state.status),
+        "Could not verify deletion of 1 file"
+    );
     relay::close().await;
 }
 

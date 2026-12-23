@@ -820,6 +820,8 @@ mod tests {
             assert!(affected(path, &old, &new));
         }
         assert!(!affected("/doc", &old, &new));
+        assert!(!affected("/other/", &old, &new));
+        assert!(affected("/docs/", &[], &new));
         assert!(affected("/path", &old, &[]));
         assert!(affected("/gone", &old, &[file("/404.html")]));
     }
@@ -852,6 +854,21 @@ mod tests {
             assert!(!relay.frames().is_empty());
         }
 
+        let poll = Uri::from_static("/_nsyte/check-updates?path=%2F");
+        let before_load = gateway.check(&site, &poll).await;
+        assert_eq!(before_load.status(), Status::OK);
+        assert!(!slot.lock().await.fetching);
+
+        // A newly signed empty manifest still supersedes an older empty one.
+        for timestamp in [8, 9] {
+            let empty = event(&signer, "", timestamp, &[], &[]).await;
+            primary.replace(vec![empty.clone()]);
+            gateway.refresh(site.clone(), slot.clone()).await;
+            let state = slot.lock().await;
+            let current = state.current.as_ref().unwrap();
+            assert!(current.files.is_empty());
+            assert_eq!(current.event.id, empty.id);
+        }
         primary.replace(vec![first.clone()]);
         gateway.refresh(site.clone(), slot.clone()).await;
         {

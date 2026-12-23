@@ -2,7 +2,6 @@
 mod cli;
 mod model;
 #[cfg(test)]
-#[path = "../tests/terminal/pty.rs"]
 mod test_pty;
 pub use cli::{Args, run};
 pub use model::{Config, Event, FileEntry, Template};

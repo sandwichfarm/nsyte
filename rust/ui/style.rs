@@ -321,7 +321,8 @@ mod tests {
         assert_eq!((0..6).map(server_symbol).collect::<String>(), "■●◆★▰■");
         assert!(HEADER.contains("d8888P"));
         assert_eq!(HEADER.lines().count(), 9);
-        assert!(HEADER.starts_with('\n') && HEADER.ends_with('\n'));
+        assert!(HEADER.starts_with('\n'));
+        assert!(HEADER.ends_with('\n'));
         assert!(HEADER.lines().skip(1).all(|line| line.len() == 43));
         for n in 0..12 {
             assert_eq!(strip_ansi(&header_color(n)), HEADER);

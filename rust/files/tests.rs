@@ -338,6 +338,46 @@ fn working_directory_rules_and_target_dotfile_detection_have_distinct_roots() {
 }
 
 #[test]
+fn glob_punctuation_is_literal_outside_its_own_group_syntax() {
+    let temp = tempdir().unwrap();
+    write(
+        temp.path(),
+        ".nsyte-ignore",
+        "exports/report}v1.txt\ncontacts/alice,bob.txt\nvendor/@scope/package+v1!.js\n\
+         notes/a|b.txt\nnotes/final).md\npages/{one|two,three)}.html\ncontent/@(x|y).md\n",
+    );
+    let rules = IgnoreRules::read(temp.path());
+    // Test path matching directly. Some filesystems disallow literal pipes.
+    for path in [
+        "exports/report}v1.txt",
+        "contacts/alice,bob.txt",
+        "vendor/@scope/package+v1!.js",
+        "notes/a|b.txt",
+        "notes/final).md",
+        "pages/one|two.html",
+        "pages/three).html",
+        "content/x.md",
+        "content/y.md",
+    ] {
+        assert!(rules.ignored(path, false), "{path}");
+    }
+    for path in [
+        "exports/reportv1.txt",
+        "contacts/alice.txt",
+        "vendor/scope/packagev1.js",
+        "notes/a.txt",
+        "notes/b.txt",
+        "notes/final.md",
+        "pages/one.html",
+        "pages/two.html",
+        "pages/three.html",
+        "content/x|y.md",
+    ] {
+        assert!(!rules.ignored(path, false), "{path}");
+    }
+}
+
+#[test]
 fn globstar_classes_braces_and_extended_patterns_match_expected_entries() {
     let temp = tempdir().unwrap();
     let patterns = r"

@@ -178,22 +178,40 @@ async fn diagnostic_exit_behavior_matches_cliffy_and_disconnects_on_storage_fail
     let dir = tempdir()?;
     let path = dir.path().join("config.json");
     let out = Script::default();
-    let bad = "invalid://url?relay=redacted";
     // The Deno handler reports pairing errors in its own output, leaving the
     // process status at success and still showing CI usage.
-    execute(
-        &Args::parse_from(["ci", bad])?,
-        &path,
-        &out,
-        no_storage,
-        pair,
-    )
-    .await?;
-    let text = out.take();
-    assert!(text.contains("Failed to connect to bunker: Invalid bunker URL format"));
-    assert!(!text.contains(bad));
-    assert!(text.contains("Remember to properly quote URLs"));
-    assert!(text.contains("Usage in CI/CD:"));
+    for (bad, expected, quote_hint) in [
+        (
+            "invalid://url?relay=redacted",
+            "Invalid bunker URL format",
+            true,
+        ),
+        (
+            "bunker://[?name=test&relay=wss://relay.invalid",
+            "Failed to parse bunker URL: invalid URL",
+            true,
+        ),
+        (
+            "bunker://host?name=test&secret=one-use-token",
+            "Failed to parse bunker URL: missing relays",
+            false,
+        ),
+    ] {
+        execute(
+            &Args::parse_from(["ci", bad])?,
+            &path,
+            &out,
+            no_storage,
+            pair,
+        )
+        .await?;
+        let text = out.take();
+        assert!(text.contains(&format!("Failed to connect to bunker: {expected}")));
+        assert!(!text.contains(bad));
+        assert!(!text.contains("one-use-token"));
+        assert_eq!(text.contains("Remember to properly quote URLs"), quote_hint);
+        assert!(text.contains("Usage in CI/CD:"));
+    }
     out.append(Reply::Confirm(false));
     execute(
         &Args::parse_from(["bunker", "connect", "bad"])?,

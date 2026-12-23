@@ -197,6 +197,21 @@ async fn prompt_retries_at_most_three_times_and_trims_input() {
 }
 
 #[tokio::test]
+async fn empty_secret_and_project_key_allow_prompting_without_an_account_check() {
+    let args = prompt_args().with("sec", "");
+    let config = Config {
+        bunker_pubkey: Some(String::new()),
+        ..Config::default()
+    };
+    let (secret, checked) = prompt::resolve(&args, &config, &mut answers(&[(&nsec(), true)]))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(secret, nsec());
+    assert!(checked.is_none());
+}
+
+#[tokio::test]
 async fn prompt_requires_explicit_consent_to_change_account_and_reuses_checked_signer() {
     let args = prompt_args();
     let config = Config {

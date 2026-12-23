@@ -9,6 +9,7 @@ use crossterm::{
 use futures_util::{Stream, StreamExt};
 use std::io::{self, Write};
 use tokio::sync::watch;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::state::{File, Mode, Row, State};
 use crate::{status, ui};
@@ -245,18 +246,45 @@ fn header(state: &State, width: usize) -> String {
         ui::green(identity),
         ui::yellow(format!(" • {}", clean(&state.site)))
     );
-    let mut legend = Vec::new();
+    let space = width.saturating_sub(ui::width(&title) + 3);
+    let legend = legend(state, space);
+    format!("{title} {}", ui::gray(ui::truncate_ansi(&legend, space)))
+}
+
+/// Deno measures the colored symbols in UTF-16 units before wrapping the
+/// legend in gray. Keep a safe cut point before the ellipsis so clipping
+/// never splits a symbol's ANSI codes or a grapheme in a host name.
+fn legend(state: &State, limit: usize) -> String {
+    let mut legend = String::new();
+    let mut used = 0;
+    let mut cut = 0;
     for (server, nodes) in [(false, &state.relays), (true, &state.servers)] {
         for (index, node) in nodes.iter().enumerate() {
-            let host = node
+            let endpoint = ui::display_url(node);
+            let host = endpoint
                 .split_once("://")
-                .map_or(node.as_str(), |(_, host)| host);
-            let short: String = clean(host).chars().take(15).collect();
-            legend.push(format!("{} {}", symbol(server, index), ui::gray(short)));
+                .map_or(endpoint.as_str(), |(_, host)| host);
+            let mark = symbol(server, index);
+            let parts = (!legend.is_empty())
+                .then_some(" ")
+                .into_iter()
+                .chain([mark.as_str(), " "])
+                .chain(host.graphemes(true).take(15));
+            for part in parts {
+                used += part.encode_utf16().count();
+                if used > limit {
+                    legend.truncate(cut);
+                    legend.push_str("...");
+                    return legend;
+                }
+                legend.push_str(part);
+                if used + 3 <= limit {
+                    cut = legend.len();
+                }
+            }
         }
     }
-    let space = width.saturating_sub(ui::width(&title) + 3);
-    format!("{title} {}", ui::truncate_ansi(&legend.join(" "), space))
+    legend
 }
 
 fn sides(left: &str, right: &str, width: usize) -> String {
@@ -452,10 +480,10 @@ fn file_row(state: &State, row: &Row, focus: bool, widths: [usize; 2], cols: usi
     let deleting = state.deleting.contains(&file.path);
     if (focus || selected) && !deleting {
         let text = format!("{sources} {}{name}{hash}", row.prefix());
-        let padded = format!(
-            "{text}{}",
-            " ".repeat(cols.saturating_sub(ui::width(&text)))
-        );
+        // The original row padding includes the indicator color sequences.
+        // Wide file names must still fit within the actual terminal columns.
+        let used = text.encode_utf16().count().max(ui::width(&text));
+        let padded = format!("{text}{}", " ".repeat(cols.saturating_sub(used)));
         return highlight(&padded, focus, sources.len());
     }
     let sources = if deleting {
@@ -499,7 +527,11 @@ fn details(state: &State, file: &File, height: usize) -> Vec<String> {
             lines.push(ui::bold(label));
             for (index, node) in nodes.iter().enumerate() {
                 if present.contains(node) {
-                    lines.push(format!("  {} {}", symbol(server, index), clean(node)));
+                    lines.push(format!(
+                        "  {} {}",
+                        symbol(server, index),
+                        ui::display_url(node)
+                    ));
                 }
             }
             lines.push(String::new());

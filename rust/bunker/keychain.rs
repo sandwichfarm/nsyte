@@ -305,6 +305,12 @@ esac
             assert!(home.join("secret-tool").is_file());
             assert_eq!(env::var("USER")?, "nsyte-test-user");
             #[cfg(target_os = "linux")]
+            if env::var("DBUS_SESSION_BUS_ADDRESS")?.is_empty() {
+                // A headless shell can have secret-tool installed but no session.
+                assert!(super::detect().is_none());
+                return Ok(());
+            }
+            #[cfg(target_os = "linux")]
             let store = Store::open(false).await?;
             // Other Unix hosts can exercise the same subprocess protocol
             // without asking their native credential provider for anything.
@@ -326,7 +332,8 @@ esac
         let temp = tempfile::tempdir()?;
         let home = temp.path();
         install_secret_tool(&home.join("secret-tool"))?;
-        let output = Command::new(env::current_exe()?)
+        let mut command = Command::new(env::current_exe()?);
+        command
             .current_dir(home)
             .args([
                 "--exact",
@@ -336,20 +343,21 @@ esac
             .env("HOME", home)
             .env("XDG_CONFIG_HOME", home)
             .env("PATH", home)
-            .env(
-                "DBUS_SESSION_BUS_ADDRESS",
-                format!("unix:path={}/bus", home.display()),
-            )
             .env("USER", "nsyte-test-user")
             .env_remove("NSYTE_TEST_MODE")
             .env_remove("NSYTE_DISABLE_KEYCHAIN")
-            .env_remove("NSYTE_FORCE_ENCRYPTED_STORAGE")
-            .output()
-            .expect("could not run the isolated Secret Service test process");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{stdout}\n{stderr}");
-        assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            .env_remove("NSYTE_FORCE_ENCRYPTED_STORAGE");
+        let mut check_session = |address: &str| -> Result<()> {
+            let output = command.env("DBUS_SESSION_BUS_ADDRESS", address).output()?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains("1 passed"), "{stdout}\n{stderr}");
+            Ok(())
+        };
+        check_session(&format!("unix:path={}/bus", home.display()))?;
+        #[cfg(target_os = "linux")]
+        check_session("")?;
         Ok(())
     }
 }

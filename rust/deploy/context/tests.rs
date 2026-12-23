@@ -84,6 +84,26 @@ async fn setup_applies_to_missing_projects_and_existing_projects_without_a_key()
     );
 }
 
+#[tokio::test]
+async fn interactive_target_overrides_preserve_the_other_configured_endpoints() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("site.json");
+    let saved = configured();
+    fs::write(&path, serde_json::to_string(&saved).unwrap()).unwrap();
+    let args = Args::default()
+        .with("config", path.to_str().unwrap())
+        .with("sec", local_key());
+    let server = "http://127.0.0.1:3101";
+    let relay = "ws://127.0.0.1:3201/";
+    let overridden = Project::load(&args.with("servers", server)).await.unwrap();
+    assert_eq!(overridden.config.servers, [server]);
+    assert_eq!(overridden.config.relays, saved.relays);
+    let overridden = Project::load(&args.with("relays", relay)).await.unwrap();
+    assert_eq!(overridden.config.relays, [relay]);
+    assert_eq!(overridden.config.servers, saved.servers);
+    assert_eq!(config::read(&path).unwrap().unwrap(), saved);
+}
+
 /// A short-lived substitute for the credential store with no system keychain access.
 #[derive(Default)]
 struct Credentials {
