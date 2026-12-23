@@ -2,6 +2,7 @@ import { encodeHex } from "@std/encoding/hex";
 import { ensureDir } from "@std/fs/ensure-dir";
 import { dirname, join } from "@std/path";
 import { ProgressRenderer } from "../ui/progress.ts";
+import { blossomUrl } from "./blossom.ts";
 import { createLogger } from "./logger.ts";
 import type { FileEntry } from "./nostr.ts";
 import { listTrustedRemoteFiles } from "./site-manifest.ts";
@@ -195,11 +196,8 @@ export class DownloadService {
    * Download file data from a blossom server
    */
   async downloadFromServer(server: string, sha256: string): Promise<ByteArray | null> {
-    const serverUrl = server.endsWith("/") ? server : `${server}/`;
-    const downloadUrl = `${serverUrl}${sha256}`;
-
     try {
-      const response = await fetch(downloadUrl, {
+      const response = await fetch(blossomUrl(server, sha256), {
         method: "GET",
         headers: {
           "Accept": "*/*",

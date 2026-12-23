@@ -1,6 +1,7 @@
 import { encodeBase64 } from "@std/encoding/base64";
 import type { NostrEvent } from "applesauce-core/helpers";
 import type { ISigner } from "applesauce-signers";
+import { blossomUrl } from "./blossom.ts";
 import { createLogger } from "./logger.ts";
 import type { FileEntry, NostrEventTemplate } from "./nostr.ts";
 
@@ -223,13 +224,13 @@ async function uploadToServer(
     const blobSha256 = file.sha256;
     const fileName = file.path.split("/").pop() || "file";
     const contentType = file.contentType || "application/octet-stream";
-    const serverUrl = server.endsWith("/") ? server : `${server}/`;
+    const blobUrl = blossomUrl(server, blobSha256);
 
     if (!force) {
       try {
         const preflightLabel = `HEAD preflight ${file.path} on ${server}`;
         log.debug(`Checking if ${file.path} (${blobSha256}) already exists on ${server}`);
-        const exists = await headWithRetry(`${serverUrl}${blobSha256}`, preflightLabel);
+        const exists = await headWithRetry(blobUrl, preflightLabel);
         if (exists) {
           log.debug(`File ${file.path} (${blobSha256}) already exists on ${server}`);
           return { success: true, alreadyExists: true };
@@ -250,10 +251,11 @@ async function uploadToServer(
 
     try {
       const uploadLabel = `PUT upload ${file.path} to ${server}`;
-      log.debug(`Trying PUT to ${serverUrl}upload with auth header`);
+      const uploadUrl = blossomUrl(server, "upload");
+      log.debug(`Trying PUT to ${uploadUrl} with auth header`);
       // Single attempt — retries are handled by uploadFileToServer() with progress visibility
       const response = await fetchWithTimeout(
-        `${serverUrl}upload`,
+        uploadUrl,
         {
           method: "PUT",
           headers: headers,
@@ -278,7 +280,7 @@ async function uploadToServer(
                 await delay(VERIFY_RETRY_DELAY_MS * attempt);
               }
               const res = await fetchWithTimeout(
-                `${serverUrl}${blobSha256}`,
+                blobUrl,
                 { method: "HEAD" },
                 FETCH_TIMEOUT_MS,
                 verifyLabel,

@@ -16,7 +16,8 @@ nsyte bunker <subcommand> [options]
 ## Subcommands
 
 - `connect [url]` — Connect to a bunker URL and store as nbunksec
-- `list` — List all stored bunkers in the system
+- `list` — List all stored bunkers in the system, with the full npub of each (the value
+  `--bunker` accepts)
 - `import [nbunksec]` — Import a bunker from an nbunksec string
 - `export [pubkey]` — Export a bunker as an nbunksec string
 - `use [pubkey]` — Configure current project to use a bunker

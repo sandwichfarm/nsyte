@@ -41,6 +41,8 @@ for relays without working NIP-77 support. Repeated syncs reuse events loaded in
 | See what is published                  | `nsyte list` (file tree) / `nsyte status` (propagation)                              |
 | Fetch one published file               | `nsyte get /index.html`                                                              |
 | Replace one published file             | `nsyte put ./dist/index.html /index.html`                                            |
+| Create an empty site for `put`         | `nsyte create -d notes` (see the `nsyte-files` skill)                                |
+| Manage single files, no config         | see the `nsyte-files` skill                                                          |
 | List all sites for a pubkey            | `nsyte sites`                                                                        |
 | Preview locally                        | `nsyte serve -d ./dist` / `nsyte run`                                                |
 | Diagnose a broken site                 | `nsyte debug [npub]`                                                                 |
@@ -330,15 +332,22 @@ Every command that signs events accepts:
 - `--sec "$VAR"` — read the credential from an environment variable. Accepts an `nsec`, an
   `nbunksec`, a `bunker://` URL, or a 64-char hex key (auto-detected). Only for CI and scripts;
   never place a literal credential in the argument.
+- `--bunker <pubkey>` — sign with a bunker already stored by `nsyte bunker connect` / `import`,
+  selected by hex pubkey, `npub`, or NIP-05 (`nsyte bunker list` shows them). Needs no
+  `.nsite/config.json` `bunkerPubkey` and no credential on the command line, so it works with
+  `deploy --no-config --non-interactive`. Applies to that one invocation only; the config is not
+  changed. Cannot be combined with `--sec` / `--prompt-sec`.
 
 ### Resolution order
 
 1. `--prompt-sec` / `--sec` (highest priority)
-2. Stored bunker: `bunkerPubkey` in `.nsite/config.json` + credential in the secrets backend
-3. Otherwise nsyte errors (`--non-interactive`) or prompts (interactive)
+2. `--bunker <pubkey>`: the named stored bunker (errors if none is stored for that pubkey; it never
+   falls back to the configured bunker)
+3. Stored bunker: `bunkerPubkey` in `.nsite/config.json` + credential in the secrets backend
+4. Otherwise nsyte errors (`--non-interactive`) or prompts (interactive)
 
-For day-to-day use, prefer a stored bunker (option 2): the agent then never touches a credential at
-all — it runs `nsyte deploy` and the signer app approves each request.
+For day-to-day use, prefer a stored bunker (option 2 or 3): the agent then never touches a
+credential at all — it runs `nsyte deploy` and the signer app approves each request.
 
 ### NIP-46 bunker (recommended for humans)
 
@@ -462,13 +471,17 @@ nsyte get /index.html          # print one published file to stdout
 nsyte get assets/logo.svg -o ./logo.svg
 nsyte put ./dist/about.html /about.html   # upload one file and republish the manifest
 nsyte put ./logo.svg assets/              # directory-style path → basename appended
+nsyte create -d notes                     # empty named site that put can add files to
 nsyte download -o ./backup     # download the whole site
 nsyte browse                   # interactive TUI (requires a TTY)
 ```
 
 Most of these accept `-p, --pubkey <npub|hex|name@domain>` to inspect someone else's site,
 `-d, --name <id>` for named sites (`put` uses `-n, --name`), `-r, --relays`, and
-`--use-fallback-relays`. `put` requires an existing manifest — deploy at least once first.
+`--use-fallback-relays`. `put` requires an existing manifest — run `deploy` or `create` first;
+`create` refuses to overwrite an existing manifest. `get`, `put`, and `create` work without
+`.nsite/config.json` (sign with `--sec "$VAR"` or `--prompt-sec`); `put` and `create` print the
+public gateway URL. For managing single files without a project, use the `nsyte-files` skill.
 
 ---
 
@@ -537,6 +550,7 @@ nsyte delete --dry-run                 # preview the NIP-09 delete event
 nsyte delete                           # delete the manifest from relays (prompts y/N)
 nsyte delete --include-blobs           # also delete blobs from Blossom servers
 nsyte delete -d blog -y                # named site, skip confirmation (CI only)
+nsyte delete /old.html -d blog         # remove one path (republishes manifest without it)
 
 nsyte undeploy --dry-run
 nsyte undeploy                         # delete ALL blobs + manifest; type-to-confirm
@@ -544,7 +558,11 @@ nsyte undeploy -d blog --yes --sec "$NBUNK_SECRET"
 ```
 
 `delete` (aliases `purge`, `prg` — deprecated) is selective; `undeploy` always removes blobs and the
-manifest. Relays may not honor delete requests; treat deletion as best-effort.
+manifest. Given paths, `delete` keeps the site and only drops those files (missing paths abort;
+`--include-blobs` then deletes only blobs no remaining path uses). `delete` needs no
+`.nsite/config.json`: sign with `--sec "$VAR"` and pass `-y` without a TTY; blob servers fall back
+to the manifest's `server` tags. Relays may not honor delete requests; treat deletion as
+best-effort.
 
 ---
 
@@ -578,6 +596,7 @@ checklist, troubleshooting — lives in the companion **`nsyte-ci`** skill. The 
 | `nsyte sites`                          | List root + named sites for a pubkey                               |
 | `nsyte get <remote-path>`              | Download one published file (stdout or `-o`)                       |
 | `nsyte put <local-file> <remote-path>` | Upload one file and update the manifest                            |
+| `nsyte create`                         | Publish an empty site manifest for `put` to add files to           |
 | `nsyte download`                       | Download the whole site (alias: `dl`)                              |
 | `nsyte snapshot`                       | Publish an immutable kind 5128 snapshot                            |
 | `nsyte announce`                       | Publish NIP-89 handler/recommendation events (alias: `annc`)       |
@@ -585,7 +604,7 @@ checklist, troubleshooting — lives in the companion **`nsyte-ci`** skill. The 
 | `nsyte serve`                          | Serve local files over HTTP (alias: `srv`)                         |
 | `nsyte run [npub\|naddr]`              | Local nsite resolver with `*.localhost` subdomains (alias: `rn`)   |
 | `nsyte debug [npub]`                   | Diagnose relays, servers, manifest, and blob integrity             |
-| `nsyte delete`                         | Remove the manifest (and optionally blobs); aliases `purge`, `prg` |
+| `nsyte delete [paths...]`              | Delete a site or only given paths (+blobs); aliases `purge`, `prg` |
 | `nsyte undeploy`                       | Remove all blobs and the manifest                                  |
 | `nsyte ci [bunker-url]`                | Generate an `nbunksec` for CI (printed once)                       |
 | `nsyte bunker <subcommand>`            | Manage NIP-46 bunkers                                              |

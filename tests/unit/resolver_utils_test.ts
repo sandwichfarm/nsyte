@@ -141,6 +141,11 @@ describe("resolver-utils - comprehensive branch coverage", () => {
   });
 
   describe("resolvePubkey", () => {
+    // The interactive key picker only runs on a terminal; tests run without one.
+    beforeEach(() => {
+      stub(Deno.stdin, "isTerminal", () => true);
+    });
+
     it("should handle explicit hex pubkey", async () => {
       const options: ResolverOptions = { pubkey: VALID_HEX_PUBKEY };
       const result = await resolvePubkey(options, null, false);
@@ -283,6 +288,19 @@ describe("resolver-utils - comprehensive branch coverage", () => {
 
       getInstanceStub.restore();
       selectStub.restore();
+    });
+
+    it("should fail instead of prompting when no terminal is attached", async () => {
+      restore();
+      stub(Deno.stdin, "isTerminal", () => false);
+      const selectStub = stub(Select, "prompt", async () => "generate" as any);
+
+      await assertRejects(
+        () => resolvePubkey({}, { relays: [], servers: [] }, true),
+        Error,
+        "No public key available",
+      );
+      assertEquals(selectStub.calls.length, 0);
     });
   });
 

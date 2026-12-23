@@ -6,6 +6,7 @@ import { createLogger } from "../logger.ts";
 import { importFromNbunk } from "../nip46.ts";
 import { createNip46ClientFromUrl } from "../nostr.ts";
 import { detectSecretFormat } from "./secret-detector.ts";
+import { assertSingleSignerSelection } from "./signer-factory.ts";
 
 const log = createLogger("prompt-secret");
 
@@ -20,6 +21,8 @@ export interface PromptSecOptions {
   sec?: string;
   /** When true, prompt for the secret at runtime instead of reading it from --sec */
   promptSec?: boolean;
+  /** Stored bunker selected with --bunker; mutually exclusive with --sec/--prompt-sec */
+  bunker?: string;
 }
 
 /** Short, human-readable form of a hex pubkey for display. */
@@ -137,11 +140,15 @@ async function confirmPubkeyMatch(secret: string, bunkerPubkey: string): Promise
  *
  * No-op when `--prompt-sec` was not passed, or when `--sec` was already
  * provided (an explicit value always wins).
+ *
+ * Throws before prompting when `--bunker` is combined with `--sec` or `--prompt-sec`.
  */
 export async function resolvePromptSec(
   options: PromptSecOptions,
   bunkerPubkey?: string | null,
 ): Promise<void> {
+  assertSingleSignerSelection(options);
+
   if (!options.promptSec) {
     return;
   }

@@ -6,7 +6,12 @@ import { readProjectFile } from "../lib/config.ts";
 import { DownloadService } from "../lib/download.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
 import { createLogger } from "../lib/logger.ts";
-import { type FilePathMapping, getManifestFiles, getManifestServers } from "../lib/manifest.ts";
+import {
+  type FilePathMapping,
+  getManifestFiles,
+  getManifestServers,
+  normalizeSitePath,
+} from "../lib/manifest.ts";
 import { getUserBlossomServers, getUserDisplayName } from "../lib/nostr.ts";
 import {
   resolvePubkey,
@@ -22,12 +27,6 @@ interface GetCommandOptions extends ResolverOptions {
   output?: string;
   name?: string;
   config?: string;
-}
-
-function normalizeSitePath(path: string): string {
-  const normalized = path.trim().replace(/\\+/g, "/");
-  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return withLeadingSlash.replace(/\/+/g, "/");
 }
 
 function mergeUniqueStrings(...values: Array<string[] | undefined>): string[] {

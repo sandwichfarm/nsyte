@@ -2,6 +2,7 @@ import { colors } from "@cliffy/ansi/colors";
 import { Input } from "@cliffy/prompt";
 import { encodeBase64 } from "@std/encoding/base64";
 import type { ISigner } from "applesauce-signers";
+import { blossomUrl } from "../lib/blossom.ts";
 import { createSigner } from "../lib/auth/signer-factory.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
 import { readProjectFile } from "../lib/config.ts";
@@ -110,6 +111,10 @@ export function registerUndeployCommand() {
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
     )
     .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
+    )
+    .option(
       "-d, --name <name:string>",
       "The site identifier for named sites (kind 35128). If not provided, undeploys root site (kind 15128).",
     )
@@ -140,6 +145,7 @@ export function registerUndeployCommand() {
       // Initialize signer
       const signerResult = await createSigner({
         sec: options.sec,
+        bunker: options.bunker,
         bunkerPubkey: config?.bunkerPubkey,
       });
 
@@ -291,13 +297,11 @@ export function registerUndeployCommand() {
         for (const server of servers) {
           console.log(colors.cyan(`\nDeleting from ${server}...`));
 
-          const normalizedServer = server.endsWith("/") ? server : server + "/";
-
           for (const hash of blobHashes) {
             try {
               const authHeader = deleteAuthMap.get(hash)!;
 
-              const response = await fetch(`${normalizedServer}${hash}`, {
+              const response = await fetch(blossomUrl(server, hash), {
                 method: "DELETE",
                 headers: {
                   "Authorization": authHeader,

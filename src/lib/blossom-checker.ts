@@ -1,6 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex } from "@noble/hashes/utils.js";
 import type { NostrEvent } from "applesauce-core/helpers";
+import { blossomUrl } from "./blossom.ts";
 import { createLogger } from "./logger.ts";
 
 const logger = createLogger("blossom-checker");
@@ -57,8 +58,7 @@ async function checkBlossomServer(
       url = "https://" + url;
     }
 
-    // Remove trailing slash
-    url = url.replace(/\/$/, "");
+    url = blossomUrl(url);
 
     // First check basic server availability
     const response = await fetch(url, {
@@ -161,7 +161,7 @@ async function checkBlobsAvailability(
 
   for (const hash of hashes) {
     try {
-      const response = await fetch(`${serverUrl}/${hash}`, {
+      const response = await fetch(blossomUrl(serverUrl, hash), {
         method: "HEAD", // Use HEAD to avoid downloading
         signal: AbortSignal.timeout(3000),
       });
@@ -189,7 +189,7 @@ async function verifyBlobHash(
   const startTime = Date.now();
 
   try {
-    const response = await fetch(`${serverUrl}/${expectedHash}`, {
+    const response = await fetch(blossomUrl(serverUrl, expectedHash), {
       method: "GET",
       signal: AbortSignal.timeout(30000), // 30 second timeout for download
     });

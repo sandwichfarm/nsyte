@@ -33,6 +33,10 @@ export function registerAnnounceCommand(): void {
       "--prompt-sec",
       "Prompt for the signing secret (nsec/nbunksec) at runtime instead of passing it via --sec (keeps it out of shell history).",
     )
+    .option(
+      "--bunker <pubkey:string>",
+      "Sign with a stored bunker (hex pubkey, npub, or NIP-05; see 'nsyte bunker list') instead of the bunker in .nsite/config.json. Cannot be combined with --sec or --prompt-sec.",
+    )
     .option("--dry-run", "Preview what would be announced without publishing.", {
       default: false,
     })
@@ -98,6 +102,7 @@ export function registerAnnounceCommand(): void {
         logger.debug("Creating signer...");
         const signerResult = await createSigner({
           sec: options.sec,
+          bunker: options.bunker,
           bunkerPubkey: config.bunkerPubkey,
         });
 
