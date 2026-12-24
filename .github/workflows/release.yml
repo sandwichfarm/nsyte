@@ -5,7 +5,8 @@ name: build & release
 on:
   push:
     tags:
-      - "v*" # Run when tag is pushed matching pattern v*, e.g., v1.0.0
+      - "v*"
+      - "!v*-rust"
   workflow_call:
     inputs:
       version:
@@ -43,7 +44,28 @@ permissions:
   contents: read
 
 jobs:
+  stable:
+    name: Verify Stable source and version
+    if: github.ref == 'refs/heads/main' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Require a Stable version on main
+        env:
+          REQUESTED: ${{ inputs.version || github.ref_name }}
+        run: |
+          [[ "$REQUESTED" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Stable expects a version like 0.29.2. Next releases come from rust."
+            exit 1
+          }
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Verify the Stable installer in isolation
+        run: ./scripts/test-installer.sh
+
   build-linux:
+    needs: stable
     name: Build Linux Binary
     runs-on: ubuntu-latest
     steps:
@@ -126,6 +148,7 @@ jobs:
             dist/nsyte-linux-compressed-${{ env.VERSION }}
 
   build-macos-intel:
+    needs: stable
     name: Build macOS Intel Binary
     runs-on: macos-15-intel
     steps:
@@ -197,6 +220,7 @@ jobs:
             dist/nsyte-macos-x64-compressed-${{ env.VERSION }}
 
   build-macos-arm:
+    needs: stable
     name: Build macOS Apple Silicon Binary
     # Cross-compiles with --target aarch64-apple-darwin, so it does not need an
     # arm64 host. Hosted arm64 macOS runners can sit unassigned for long stretches.
@@ -273,6 +297,7 @@ jobs:
             dist/nsyte-macos-arm64-compressed-${{ env.VERSION }}
 
   build-windows:
+    needs: stable
     name: Build Windows Binary
     runs-on: windows-latest
     steps:
@@ -353,6 +378,7 @@ jobs:
             dist/nsyte-windows-compressed-${{ env.VERSION }}.exe
 
   publish-jsr:
+    needs: stable
     name: Publish to JSR
     runs-on: ubuntu-latest
     permissions:

@@ -2,7 +2,7 @@
 
 ![nsyte screen demo](./static/nsyte-readme-header.png)
 
-## **nsyte is command-line tool for publishing _nsites_: a decentralized, censorship-resistant website hosting protocol. [Learn more](https://nsite.run/#what)**
+## **Publish static websites on Nostr and Blossom with nsyte. [Learn about nsites](https://nsite.run/#what)**
 
 [![Build](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/release.yml)
 [![Doc Drift Gate](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml/badge.svg)](https://github.com/sandwichfarm/nsyte/actions/workflows/doc-drift.yml)
@@ -32,6 +32,17 @@
 [![nostr](https://img.shields.io/badge/🦩-nostr-purple?labelColor=black)](https://nostr.com)
 
 </div>
+
+## Release channels
+
+**Stable** is the recommended CLI. The installer, package managers and
+[documentation](https://nsyte.run/docs/) follow `main`.
+
+**[Next](https://nsyte.run/next/)** is our Rust rewrite in progress on the
+[`rust` branch](https://github.com/sandwichfarm/nsyte/tree/rust). Try a `-rust` prerelease in a test
+project and [report differences](https://github.com/sandwichfarm/nsyte/issues/new) with your OS and
+`nsyte --version`. Read the [Next docs](https://nsyte.run/next/docs/) before testing. Both channels
+use the same nsite protocols.
 
 ## Key Features
 
