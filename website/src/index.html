@@ -51,22 +51,46 @@
         </nav>
 
         <div class="install-component" id="install">
-          <nav class="channels" aria-label="Release channel">
-            <a href="/" aria-current="page">Stable</a>
-            <a href="https://nsyte.run/next/" rel="nofollow">Next <span>Preview</span></a>
-          </nav>
-          <p class="channel-description">Use Stable for everyday publishing.</p>
-          <div class="install-code">
-            <code>curl -fsSL https://nsyte.run/get/install.sh | bash</code>
-            <button
-              class="copy-btn"
-              data-copy="curl -fsSL https://nsyte.run/get/install.sh | bash"
-              aria-label="Copy install command"
-            >
-              Copy
+          <div class="channels" role="tablist" aria-label="Release channel">
+            <button type="button" role="tab" id="tab-stable" aria-controls="panel-stable"
+              aria-selected="true">
+              Stable
+            </button>
+            <button type="button" role="tab" id="tab-next" aria-controls="panel-next"
+              aria-selected="false" tabindex="-1">
+              Next
             </button>
           </div>
-          <a class="more-install-link" href="/docs/installation/">More install options &#8594;</a>
+          <div class="channel-panel" role="tabpanel" id="panel-stable" aria-labelledby="tab-stable">
+            <div class="install-code">
+              <code>curl -fsSL https://nsyte.run/get/install.sh | bash</code>
+              <button
+                class="copy-btn"
+                data-copy="curl -fsSL https://nsyte.run/get/install.sh | bash"
+                aria-label="Copy install command"
+              >
+                Copy
+              </button>
+            </div>
+            <a class="more-install-link" href="/docs/installation/">More install options &#8594;</a>
+          </div>
+          <div class="channel-panel" role="tabpanel" id="panel-next" aria-labelledby="tab-next"
+            hidden>
+            <div class="install-code">
+              <code>git clone --branch rust https://github.com/sandwichfarm/nsyte.git nsyte-next &amp;&amp; cd nsyte-next &amp;&amp; cargo build --locked --release</code>
+              <button class="copy-btn"
+                data-copy="git clone --branch rust https://github.com/sandwichfarm/nsyte.git nsyte-next &amp;&amp; cd nsyte-next &amp;&amp; cargo build --locked --release"
+                aria-label="Copy Next build command">
+                Copy
+              </button>
+            </div>
+            <a
+              class="more-install-link"
+              href="https://github.com/sandwichfarm/nsyte/blob/rust/docs/installation.md"
+              target="_blank"
+              rel="noopener noreferrer"
+            >More install options &#8594;</a>
+          </div>
         </div>
       </div>
     </section>
@@ -134,6 +158,32 @@
       });
     }
 
+    // Release channel tabs
+    function initializeChannelTabs() {
+      const tabs = Array.from(document.querySelectorAll('.channels [role="tab"]'));
+
+      function select(tab) {
+        tabs.forEach((other) => {
+          const selected = other === tab;
+          other.setAttribute("aria-selected", String(selected));
+          other.tabIndex = selected ? 0 : -1;
+          document.getElementById(other.getAttribute("aria-controls")).hidden = !selected;
+        });
+      }
+
+      tabs.forEach((tab, index) => {
+        tab.addEventListener("click", () => select(tab));
+        tab.addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          e.preventDefault();
+          const step = e.key === "ArrowRight" ? 1 : -1;
+          const next = tabs[(index + step + tabs.length) % tabs.length];
+          select(next);
+          next.focus();
+        });
+      });
+    }
+
     // Animated particles
     function createParticles() {
       const particlesContainer = document.getElementById("particles");
@@ -160,6 +210,7 @@
     // Initialize everything when DOM is loaded
     document.addEventListener("DOMContentLoaded", () => {
       initializeCopyButtons();
+      initializeChannelTabs();
       initializeSmoothScrolling();
       createParticles();
     });
