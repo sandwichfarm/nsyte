@@ -415,7 +415,12 @@ body {
   border-radius: 12px;
 }
 
-.channels a {
+.channels button {
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -425,35 +430,29 @@ body {
   border-radius: 8px;
   color: var(--cyber-text-secondary);
   font-weight: 600;
-  text-decoration: none;
 }
 
-.channels a:hover {
+.channels button:hover {
   color: var(--cyber-text);
   background: var(--cyber-surface);
 }
 
-.channels a:focus-visible {
+.channels button:focus-visible {
   outline: 2px solid var(--cyber-accent);
   outline-offset: 2px;
 }
 
-.channels a[aria-current] {
+.channels button[aria-selected="true"] {
   background: var(--cyber-surface-variant);
   color: var(--cyber-accent-bright);
 }
 
-.channels span {
-  color: #c4b5fd;
-  font: 500 0.6875rem var(--cyber-font-mono);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
+.channel-panel {
+  margin-top: 1rem;
 }
 
-.channel-description {
-  margin: 0.875rem auto 1rem;
-  color: var(--cyber-text-secondary);
-  text-wrap: pretty;
+.channel-panel[hidden] {
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
