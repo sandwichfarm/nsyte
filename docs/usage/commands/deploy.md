@@ -61,9 +61,14 @@ nsyte deploy <folder> [options]
 - `--skip-secrets-scan` — Skip the pre-deploy secrets scan (default: false)
 - `--scan-level <level>` — Secrets scan sensitivity level: `low`, `medium`, or
   `high` (default: `medium`)
-- `--hashtree` — Publish a content-addressed Hashtree directory root
-  (`["x", "<sha256>", "hashtree"]`) to Blossom instead of flat `path` tags
+- `--hashtree` — Publish a content-addressed Hashtree directory root (kinds
+  `15138`/`35138` with `["x", "<sha256>"]`) to Blossom instead of flat `path`
+  tags (default: false)
+- `--encrypt` — Encrypt Hashtree files and directory manifests (implies
+  `--hashtree`; compresses compressible leaves ≥ 2 KiB with `chk-deflate-v1`)
   (default: false)
+- `--no-compress` — Disable raw DEFLATE leaf compression when encrypting
+  Hashtree files (emit uncompressed `chk-v1`)
 
 ## Examples
 

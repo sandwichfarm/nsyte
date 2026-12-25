@@ -10,8 +10,9 @@ import { createLogger } from "./logger.ts";
 import {
   type FilePathMapping,
   getManifestFiles,
-  getManifestHashtreeRoot,
+  getManifestHashtreeRef,
   getManifestServers,
+  isHashtreeManifestKind,
 } from "./manifest.ts";
 import { getUserBlossomServers } from "./nostr.ts";
 
@@ -70,10 +71,9 @@ export interface ResolveManifestFilesOptions {
   timeoutMs?: number;
 }
 
-/** True when the manifest has no `path` tags but does carry a Hashtree root. */
-export function isHashtreeOnlyManifest(manifest: Pick<NostrEvent, "tags">): boolean {
-  return !manifest.tags.some((tag) => tag[0] === "path") &&
-    getManifestHashtreeRoot(manifest) !== undefined;
+/** True when the manifest is a NIP-5A Hashtree manifest (kinds 15138/35138/5138). */
+export function isHashtreeOnlyManifest(manifest: Pick<NostrEvent, "kind" | "tags">): boolean {
+  return isHashtreeManifestKind(manifest.kind) && getManifestHashtreeRef(manifest) !== undefined;
 }
 
 function normalizeServer(server: string): string {
@@ -119,47 +119,50 @@ export async function resolveManifestFiles(
   manifest: NostrEvent,
   options: ResolveManifestFilesOptions = {},
 ): Promise<ResolvedManifestFiles> {
+  const rootRef = getManifestHashtreeRef(manifest);
+  if (rootRef) {
+    let fetchBlob = options.fetchBlob;
+    if (!fetchBlob) {
+      const servers = [
+        ...(options.servers ?? []),
+        ...getManifestServers(manifest).map((url) => url.toString()),
+      ];
+      if (options.useUserServers !== false) {
+        try {
+          servers.push(...(await getUserBlossomServers(manifest.pubkey) ?? []));
+        } catch (error) {
+          log.debug(`Could not load user Blossom server list: ${error}`);
+        }
+      }
+      if (servers.length === 0) {
+        throw new Error(
+          "Manifest uses a Hashtree root but no Blossom servers are known to fetch it from",
+        );
+      }
+      fetchBlob = createBlossomBlobFetcher(servers, options.timeoutMs);
+    }
+
+    const resolved = await resolveHashtreeDirectory(rootRef.sha256, fetchBlob, {
+      ...(rootRef.key ? { rootKey: rootRef.key } : {}),
+    });
+    return {
+      files: resolved.files.map((file) => ({
+        path: file.path,
+        sha256: file.sha256,
+        ...(file.key ? { key: file.key } : {}),
+        size: file.size,
+      })),
+      treeBlobHashes: resolved.treeBlobHashes,
+      source: "hashtree",
+    };
+  }
+
   const pathFiles = getManifestFiles(manifest);
   if (pathFiles.length > 0) {
     return { files: pathFiles, treeBlobHashes: [], source: "path" };
   }
 
-  const rootHash = getManifestHashtreeRoot(manifest);
-  if (!rootHash) {
-    return { files: [], treeBlobHashes: [], source: "empty" };
-  }
-
-  let fetchBlob = options.fetchBlob;
-  if (!fetchBlob) {
-    const servers = [
-      ...(options.servers ?? []),
-      ...getManifestServers(manifest).map((url) => url.toString()),
-    ];
-    if (options.useUserServers !== false) {
-      try {
-        servers.push(...(await getUserBlossomServers(manifest.pubkey) ?? []));
-      } catch (error) {
-        log.debug(`Could not load user Blossom server list: ${error}`);
-      }
-    }
-    if (servers.length === 0) {
-      throw new Error(
-        "Manifest uses a Hashtree root but no Blossom servers are known to fetch it from",
-      );
-    }
-    fetchBlob = createBlossomBlobFetcher(servers, options.timeoutMs);
-  }
-
-  const resolved = await resolveHashtreeDirectory(rootHash, fetchBlob);
-  return {
-    files: resolved.files.map((file) => ({
-      path: file.path,
-      sha256: file.sha256,
-      size: file.size,
-    })),
-    treeBlobHashes: resolved.treeBlobHashes,
-    source: "hashtree",
-  };
+  return { files: [], treeBlobHashes: [], source: "empty" };
 }
 
 /**
@@ -171,10 +174,9 @@ export async function resolveManifestPathTags(
   manifest: NostrEvent,
   options: ResolveManifestFilesOptions = {},
 ): Promise<{ pathTags: string[][]; treeBlobHashes: string[]; error?: string }> {
-  const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
-  const rootHash = getManifestHashtreeRoot(manifest);
-  if (pathTags.length > 0 || !rootHash) {
-    return { pathTags, treeBlobHashes: [] };
+  const rootRef = getManifestHashtreeRef(manifest);
+  if (!rootRef) {
+    return { pathTags: manifest.tags.filter((tag) => tag[0] === "path"), treeBlobHashes: [] };
   }
   try {
     const resolved = await resolveManifestFiles(manifest, options);
@@ -187,7 +189,7 @@ export async function resolveManifestPathTags(
     // fall back to the root manifest blob and report what could not be enumerated.
     return {
       pathTags: [],
-      treeBlobHashes: [rootHash],
+      treeBlobHashes: [rootRef.sha256],
       error: error instanceof Error ? error.message : String(error),
     };
   }

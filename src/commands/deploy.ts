@@ -23,9 +23,15 @@ import { createLogger, flushQueuedLogs, setProgressMode } from "../lib/logger.ts
 import {
   buildManifestFileMappings,
   findFallbackFile,
+  getManifestHashtreeRef,
   NSITE_NAME_SITE_KIND,
 } from "../lib/manifest.ts";
-import { buildHashtreeDirectoryBlobs } from "../lib/hashtree.ts";
+import {
+  buildHashtreeDirectoryBlobs,
+  encryptHashtreeLeaf,
+  HASHTREE_ENCRYPTED_MEDIA_TYPE,
+  HASHTREE_MAX_LINKS,
+} from "../lib/hashtree.ts";
 import { isHashtreeOnlyManifest } from "../lib/manifest-files.ts";
 import { MessageCategory, MessageCollector } from "../lib/message-collector.ts";
 import { publishMetadata } from "../lib/metadata/publisher.ts";
@@ -115,6 +121,10 @@ export interface DeployCommandOptions {
   scanLevel?: string;
   /** Publish a content-addressed Hashtree directory root instead of flat path tags */
   hashtree?: boolean;
+  /** Encrypt Hashtree files and directory manifests (chk-v1 / chk-deflate-v1; implies --hashtree) */
+  encrypt?: boolean;
+  /** Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03). Defaults true with --encrypt. */
+  compress?: boolean;
   /** Override created_at timestamp for nostr events (from --created-at global option) */
   createdAt?: number;
 }
@@ -284,8 +294,17 @@ export function registerDeployCommand(): void {
     )
     .option(
       "--hashtree",
-      "Publish a content-addressed Hashtree directory root (x/hashtree) to Blossom instead of flat path tags.",
+      "Publish a content-addressed Hashtree directory root (kinds 15138/35138) instead of flat path tags.",
       { default: false },
+    )
+    .option(
+      "--encrypt",
+      "Encrypt Hashtree files and directory manifests (implies --hashtree; compresses compressible leaves >= 2 KiB with chk-deflate-v1).",
+      { default: false },
+    )
+    .option(
+      "--no-compress",
+      "Disable raw DEFLATE leaf compression when encrypting Hashtree files (emit uncompressed chk-v1).",
     )
     .action(async (options: DeployCommandOptions, folder: string) => {
       // Show deprecation notice if using upload alias
@@ -403,14 +422,22 @@ export async function deployCommand(
 
       // Scan local files (read-only, no signer needed)
       statusDisplay.update(`Scanning files in ${formatFilePath(targetDir)}...`);
-      const { includedFiles } = await getLocalFiles(targetDir);
+      const useHashtree = Boolean(options.hashtree || options.encrypt);
+      const { includedFiles: scannedFiles } = await getLocalFiles(targetDir);
+      const includedFiles = options.encrypt
+        ? await encryptLocalFilesForHashtree(targetDir, scannedFiles, {
+          compress: options.compress !== false,
+        })
+        : scannedFiles;
 
       // Assemble manifest file mappings via the same helpers the real deploy
       // path uses — guarantees dry-run and real runs emit identical manifests.
       const fallbackFileEntry = resolveFallbackFile(options, config, includedFiles);
       const manifestFiles = buildManifestFileMappings(includedFiles, [], fallbackFileEntry);
-      const hashtreeBuilt = options.hashtree
-        ? await buildHashtreeDirectoryBlobs(manifestFiles)
+      const hashtreeBuilt = useHashtree
+        ? await buildHashtreeDirectoryBlobs(manifestFiles, HASHTREE_MAX_LINKS, {
+          encrypt: Boolean(options.encrypt),
+        })
         : undefined;
 
       // Collect event templates (no signing)
@@ -423,7 +450,8 @@ export async function deployCommand(
         servers: options.servers,
         relays: options.relays,
         hashtreeRoot: hashtreeBuilt?.rootHash,
-        omitPaths: Boolean(options.hashtree),
+        hashtreeKey: hashtreeBuilt?.rootKey,
+        omitPaths: useHashtree,
       });
 
       // Parse --dry-run-show-kinds
@@ -1332,7 +1360,13 @@ async function scanLocalFiles(state: DeploymentState): Promise<FileEntry[]> {
   const { statusDisplay, displayManager, options, config, targetDir } = state;
 
   statusDisplay.update(`Scanning files in ${formatFilePath(targetDir)}...`);
-  const { includedFiles, ignoredFilePaths } = await getLocalFiles(targetDir);
+  const useHashtree = Boolean(options.hashtree || options.encrypt);
+  const { includedFiles: scannedFiles, ignoredFilePaths } = await getLocalFiles(targetDir);
+  const includedFiles = options.encrypt
+    ? await encryptLocalFilesForHashtree(targetDir, scannedFiles, {
+      compress: options.compress !== false,
+    })
+    : scannedFiles;
 
   if (ignoredFilePaths.length > 0) {
     const ignoreMsg =
@@ -1508,15 +1542,19 @@ async function compareAndPrepareFiles(
     unchanged = [];
   }
 
-  // Switching between flat path-tag and Hashtree-only manifests changes the
-  // manifest even when no file content changed, so it must still be republished.
+  // Switching between flat path-tag, unencrypted Hashtree, and encrypted Hashtree
+  // changes the manifest even when no file content changed, so republish it.
+  const useHashtree = Boolean(options.hashtree || options.encrypt);
   const remoteManifest = remoteFiles.find((file) => file.event)?.event;
-  const manifestModeChanged = remoteManifest !== undefined &&
-    Boolean(options.hashtree) !== isHashtreeOnlyManifest(remoteManifest);
+  const remoteHashtreeRef = remoteManifest ? getManifestHashtreeRef(remoteManifest) : undefined;
+  const manifestModeChanged = remoteManifest !== undefined && (
+    useHashtree !== isHashtreeOnlyManifest(remoteManifest) ||
+    Boolean(options.encrypt) !== Boolean(remoteHashtreeRef?.key)
+  );
   if (manifestModeChanged) {
     log.info(
-      options.hashtree
-        ? "Remote manifest uses flat path tags; republishing as a Hashtree manifest."
+      useHashtree
+        ? "Remote manifest format/encryption differs; republishing as a Hashtree manifest."
         : "Remote manifest is Hashtree-only; republishing with flat path tags.",
     );
   }
@@ -1571,6 +1609,28 @@ async function compareAndPrepareFiles(
   return { toTransfer, existing: unchanged, toDelete };
 }
 
+async function encryptLocalFilesForHashtree(
+  targetDir: string,
+  files: FileEntry[],
+  options: { compress: boolean },
+): Promise<FileEntry[]> {
+  const encrypted: FileEntry[] = [];
+  for (const file of files) {
+    const loaded = file.data ? file : await loadFileData(targetDir, file);
+    const plaintext = loaded.data!;
+    const out = await encryptHashtreeLeaf(plaintext, { compress: options.compress });
+    encrypted.push({
+      ...loaded,
+      sha256: out.sha256,
+      key: out.key,
+      data: out.bytes,
+      size: plaintext.length,
+      contentType: HASHTREE_ENCRYPTED_MEDIA_TYPE,
+    });
+  }
+  return encrypted;
+}
+
 /**
  * Load and prepare files for upload
  */
@@ -1583,7 +1643,7 @@ async function prepareFilesForUpload(
 
   for (const file of filesToTransfer) {
     try {
-      const fileWithData = await loadFileData(targetDir, file);
+      const fileWithData = file.data ? file : await loadFileData(targetDir, file);
       preparedFiles.push(fileWithData);
     } catch (error: unknown) {
       const errorMessage = getErrorMessage(error);
@@ -1700,10 +1760,14 @@ async function publishSiteManifest(
     // Detect source URL (config > git remote auto-detect)
     const sourceUrl = await detectSourceUrl(config.source);
 
+    const useHashtree = Boolean(options.hashtree || options.encrypt);
     let hashtreeRoot: string | undefined;
-    if (options.hashtree) {
+    let hashtreeKey: string | undefined;
+    if (useHashtree) {
       statusDisplay.update("Building and uploading Hashtree directory manifests...");
-      const builtTree = await buildHashtreeDirectoryBlobs(fileMappings);
+      const builtTree = await buildHashtreeDirectoryBlobs(fileMappings, HASHTREE_MAX_LINKS, {
+        encrypt: Boolean(options.encrypt),
+      });
       const manifestBlobs: FileEntry[] = builtTree.blobs.map((blob) => ({
         path: `/.hashtree/${blob.sha256}.bdir`,
         sha256: blob.sha256,
@@ -1728,6 +1792,7 @@ async function publishSiteManifest(
         );
       }
       hashtreeRoot = builtTree.rootHash;
+      hashtreeKey = builtTree.rootKey;
     }
 
     const metadata = {
@@ -1737,7 +1802,8 @@ async function publishSiteManifest(
       relays: manifestRelays, // Use config values for metadata (recommendations)
       source: sourceUrl,
       hashtreeRoot,
-      omitPaths: Boolean(options.hashtree),
+      hashtreeKey,
+      omitPaths: useHashtree,
     };
 
     // Display manifest event information before creating
@@ -1746,6 +1812,15 @@ async function publishSiteManifest(
     console.log(colors.cyan(`  Files: ${fileMappings.length}`));
     if (hashtreeRoot) {
       console.log(colors.cyan(`  Hashtree root: ${hashtreeRoot}`));
+    }
+    if (hashtreeKey) {
+      console.log(
+        colors.cyan(
+          `  Hashtree encrypted: yes (${
+            options.compress === false ? "chk-v1" : "chk-v1 / chk-deflate-v1"
+          })`,
+        ),
+      );
     }
     console.log(colors.cyan(`  Relays: ${manifestRelays.length}`));
     console.log(colors.cyan(`  Servers: ${manifestServers.length}`));

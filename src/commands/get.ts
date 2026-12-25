@@ -5,6 +5,7 @@ import nsyte from "./root.ts";
 import { readProjectFile } from "../lib/config.ts";
 import { DownloadService } from "../lib/download.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
+import { decryptHashtreeBlob } from "../lib/hashtree.ts";
 import { createLogger } from "../lib/logger.ts";
 import { type FilePathMapping, getManifestServers } from "../lib/manifest.ts";
 import { resolveManifestFiles } from "../lib/manifest-files.ts";
@@ -141,7 +142,13 @@ export function registerGetCommand(): void {
           throw new Error(`Unable to download ${normalizedRemotePath} from any configured server.`);
         }
 
-        await writeGetOutput(downloadedData, options.output);
+        const outputData = fileEntry.key
+          ? await decryptHashtreeBlob(downloadedData, fileEntry.key, {
+            expectedSize: fileEntry.size,
+          })
+          : downloadedData;
+
+        await writeGetOutput(outputData, options.output);
 
         if (options.output) {
           console.log(colors.green(`Downloaded ${normalizedRemotePath} to ${options.output}`));

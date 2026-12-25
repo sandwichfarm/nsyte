@@ -7,14 +7,26 @@
 import { encodeHex } from "@std/encoding/hex";
 
 export const HASHTREE_DIRECTORY_MEDIA_TYPE = "application/vnd.blossom.directory+msgpack";
+export const HASHTREE_ENCRYPTED_MEDIA_TYPE = "application/octet-stream";
 export const HASHTREE_LINK_BLOB = 0;
 export const HASHTREE_LINK_FILE = 1;
 export const HASHTREE_LINK_DIR = 2;
 export const HASHTREE_LINK_FANOUT = 3;
 export const HASHTREE_MAX_LINKS = 174;
+/** Hard uncompressed output cap for compressed leaf suites (`03`/`04`). */
+export const MAX_HASHTREE_ENCRYPTED_BYTES = 8 * 1024 * 1024;
+/** Minimum leaf plaintext length before attempting raw DEFLATE compression. */
+export const COMPRESS_MIN_BYTES = 2048;
+
+const GCM_NONCE_BYTES = 12;
+const GCM_TAG_BYTES = 16;
+const MAX_ENCRYPTION_OVERHEAD = GCM_NONCE_BYTES + GCM_TAG_BYTES;
+const CHK_HKDF_SALT = new TextEncoder().encode("hashtree-chk");
+const CHK_HKDF_INFO = new TextEncoder().encode("encryption-key");
 
 export interface HashtreeLink {
   h: string;
+  k?: string;
   m?: Record<string, string | number>;
   n?: string;
   s: number;
@@ -34,13 +46,231 @@ export interface HashtreeBlob {
 
 export interface BuiltHashtreeSite {
   rootHash: string;
+  rootKey?: string;
   blobs: HashtreeBlob[];
 }
 
 export interface HashtreeFileInput {
   path: string;
   sha256: string;
+  key?: string;
   size?: number;
+}
+
+/** True for a `chk-v1`, `rnd-v1`, `chk-deflate-v1`, or `rnd-deflate-v1` key in lowercase hex. */
+export function isHashtreeKey(value: unknown): value is string {
+  return typeof value === "string" && /^0[1-4][0-9a-f]{64}$/.test(value);
+}
+
+/** True for a key suite permitted on manifest nodes (`01` or `02`). */
+export function isManifestHashtreeKey(value: unknown): value is string {
+  return typeof value === "string" && /^0[12][0-9a-f]{64}$/.test(value);
+}
+
+/** True for a compressed leaf key suite (`03` or `04`). */
+export function isCompressedHashtreeKey(value: unknown): value is string {
+  return typeof value === "string" && /^0[34][0-9a-f]{64}$/.test(value);
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  if (hex.length % 2 !== 0 || !/^[0-9a-f]*$/i.test(hex)) {
+    throw new Error(`Invalid hex string: ${JSON.stringify(hex)}`);
+  }
+  const out = new Uint8Array(new ArrayBuffer(hex.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+async function deriveChkAesKey(rawKey: Uint8Array<ArrayBuffer>): Promise<Uint8Array<ArrayBuffer>> {
+  const material = await crypto.subtle.importKey("raw", rawKey, "HKDF", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: CHK_HKDF_SALT,
+      info: CHK_HKDF_INFO,
+    },
+    material,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+async function encryptAesGcm(
+  rawKey: Uint8Array<ArrayBuffer>,
+  nonce: Uint8Array<ArrayBuffer>,
+  plaintext: Uint8Array,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["encrypt"]);
+  return new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv: nonce }, key, plaintext as BufferSource),
+  );
+}
+
+async function decryptAesGcm(
+  rawKey: Uint8Array<ArrayBuffer>,
+  nonce: Uint8Array<ArrayBuffer>,
+  ciphertext: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const key = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+  return new Uint8Array(
+    await crypto.subtle.decrypt({ name: "AES-GCM", iv: nonce }, key, ciphertext),
+  );
+}
+
+async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array<ArrayBuffer>> {
+  const cs = new CompressionStream("deflate-raw");
+  const writer = cs.writable.getWriter();
+  const writeDone = writer.write(bytes as BufferSource).then(() => writer.close());
+  const chunks: Uint8Array[] = [];
+  const reader = cs.readable.getReader();
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+  }
+  await writeDone;
+  return concatBytes(chunks);
+}
+
+async function inflateRawBounded(
+  compressed: Uint8Array<ArrayBuffer>,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const ds = new DecompressionStream("deflate-raw");
+  const writer = ds.writable.getWriter();
+  const writeDone = writer.write(compressed)
+    .then(() => writer.close())
+    .catch((error) => error);
+  const reader = ds.readable.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error("Decompressed Hashtree object exceeds size limit");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const writeError = await writeDone;
+  if (writeError instanceof Error) throw writeError;
+  return concatBytes(chunks);
+}
+
+/**
+ * Encrypts a Hashtree object under `chk-v1` (suite `01`). Manifests always use
+ * this uncompressed suite per hashtree-spec.
+ */
+export async function encryptHashtreeChk(
+  plaintext: Uint8Array,
+): Promise<{ sha256: string; key: string; bytes: Uint8Array<ArrayBuffer> }> {
+  const chkHex = await sha256Hex(plaintext);
+  const aesKey = await deriveChkAesKey(hexToBytes(chkHex));
+  const bytes = await encryptAesGcm(
+    aesKey,
+    new Uint8Array(new ArrayBuffer(GCM_NONCE_BYTES)),
+    plaintext,
+  );
+  const sha256 = await sha256Hex(bytes);
+  return { sha256, key: `01${chkHex}`, bytes };
+}
+
+/**
+ * Encrypts a Hashtree leaf data blob. When `compress` is true and the payload
+ * is at least 2 KiB and shrinks by at least 1/8 under RFC 1951 raw DEFLATE,
+ * emits `chk-deflate-v1` (suite `03`) with `chk_key = SHA256(deflated)`.
+ * Otherwise emits `chk-v1` (suite `01`).
+ */
+export async function encryptHashtreeLeaf(
+  plaintext: Uint8Array,
+  options: { compress?: boolean } = {},
+): Promise<{ sha256: string; key: string; bytes: Uint8Array<ArrayBuffer> }> {
+  if (options.compress && plaintext.length >= COMPRESS_MIN_BYTES) {
+    const deflated = await deflateRaw(plaintext);
+    if (deflated.length * 8 <= plaintext.length * 7) {
+      const chkHex = await sha256Hex(deflated);
+      const aesKey = await deriveChkAesKey(hexToBytes(chkHex));
+      const bytes = await encryptAesGcm(
+        aesKey,
+        new Uint8Array(new ArrayBuffer(GCM_NONCE_BYTES)),
+        deflated,
+      );
+      const sha256 = await sha256Hex(bytes);
+      return { sha256, key: `03${chkHex}`, bytes };
+    }
+  }
+  return await encryptHashtreeChk(plaintext);
+}
+
+/**
+ * Decrypts a Hashtree object (`01`/`02`/`03`/`04`) whose SHA-256 was verified.
+ * Enforces the 8 MiB uncompressed cap and exact `expectedSize` when supplied.
+ */
+export async function decryptHashtreeBlob(
+  stored: Uint8Array,
+  key: string,
+  options: { expectedSize?: number; maxSize?: number } = {},
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!isHashtreeKey(key)) throw new Error("Invalid Hashtree key");
+  const bytes = new Uint8Array(new ArrayBuffer(stored.length));
+  bytes.set(stored);
+  const suite = key.slice(0, 2);
+  const rawKey = hexToBytes(key.slice(2));
+  const isRandom = suite === "02" || suite === "04";
+  const isCompressed = suite === "03" || suite === "04";
+
+  let inner: Uint8Array<ArrayBuffer>;
+  if (isRandom) {
+    if (bytes.length < MAX_ENCRYPTION_OVERHEAD) {
+      throw new Error("Encrypted Hashtree object is too short");
+    }
+    inner = await decryptAesGcm(
+      rawKey,
+      bytes.subarray(0, GCM_NONCE_BYTES),
+      bytes.subarray(GCM_NONCE_BYTES),
+    );
+  } else {
+    const aesKey = await deriveChkAesKey(rawKey);
+    inner = await decryptAesGcm(
+      aesKey,
+      new Uint8Array(new ArrayBuffer(GCM_NONCE_BYTES)),
+      bytes,
+    );
+    const digest = await sha256Hex(inner);
+    if (digest !== key.slice(2)) {
+      throw new Error("Decrypted Hashtree object does not match its key");
+    }
+  }
+
+  if (!isCompressed) {
+    if (options.expectedSize !== undefined && inner.length !== options.expectedSize) {
+      throw new Error("Decrypted Hashtree object size mismatch");
+    }
+    return inner;
+  }
+
+  const cap = Math.min(
+    options.maxSize ?? MAX_HASHTREE_ENCRYPTED_BYTES,
+    MAX_HASHTREE_ENCRYPTED_BYTES,
+  );
+  if (options.expectedSize !== undefined && options.expectedSize > cap) {
+    throw new Error("Declared decompressed Hashtree object exceeds size limit");
+  }
+  const limit = options.expectedSize !== undefined ? Math.min(options.expectedSize, cap) : cap;
+  const plaintext = await inflateRawBounded(inner, limit);
+  if (options.expectedSize !== undefined && plaintext.length !== options.expectedSize) {
+    throw new Error("Decompressed Hashtree object size mismatch");
+  }
+  return plaintext;
 }
 
 const utf8Encoder = new TextEncoder();
@@ -154,6 +384,12 @@ function encodeMetadata(meta: Record<string, string | number>): Uint8Array {
 
 function encodeLink(link: HashtreeLink): Uint8Array {
   const fields: [string, Uint8Array][] = [["h", encodeBin(hexTo32Bytes(link.h))]];
+  if (link.k !== undefined) {
+    if (!isHashtreeKey(link.k)) {
+      throw new Error(`Invalid Hashtree link key: ${JSON.stringify(link.k)}`);
+    }
+    fields.push(["k", encodeBin(hexToBytes(link.k))]);
+  }
   if (link.m !== undefined) fields.push(["m", encodeMetadata(link.m)]);
   if (link.n !== undefined) fields.push(["n", encodeString(link.n)]);
   fields.push(["s", encodeUint(link.s)]);
@@ -178,7 +414,7 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
 }
 
 interface DirBuilder {
-  files: Map<string, { sha256: string; size: number }>;
+  files: Map<string, { sha256: string; key?: string; size: number }>;
   dirs: Map<string, DirBuilder>;
 }
 
@@ -193,12 +429,14 @@ function validateSegment(segment: string): void {
 }
 
 /**
- * Builds canonical unencrypted Hashtree directory (`t = 2`) and directory fanout
- * (`t = 3`) manifest blobs for a set of site files.
+ * Builds canonical Hashtree directory (`t = 2`) and directory fanout (`t = 3`)
+ * manifest blobs for a set of site files. When `options.encrypt` is true,
+ * encrypts manifest nodes with `chk-v1` (suite `01`) and returns `rootKey`.
  */
 export async function buildHashtreeDirectoryBlobs(
   files: readonly HashtreeFileInput[],
   maxLinks = HASHTREE_MAX_LINKS,
+  options: { encrypt?: boolean } = {},
 ): Promise<BuiltHashtreeSite> {
   const root = createDirBuilder();
 
@@ -229,33 +467,48 @@ export async function buildHashtreeDirectoryBlobs(
     }
     current.files.set(leaf, {
       sha256: file.sha256,
+      ...(file.key ? { key: file.key } : {}),
       size: typeof file.size === "number" && file.size >= 0 ? file.size : 0,
     });
   }
 
   const blobMap = new Map<string, HashtreeBlob>();
 
-  async function storeManifest(node: HashtreeManifestNode): Promise<string> {
-    const bytes = encodeHashtreeManifest(node);
-    const sha256 = await sha256Hex(bytes);
+  async function storeManifest(
+    node: HashtreeManifestNode,
+  ): Promise<{ sha256: string; key?: string }> {
+    const encoded = encodeHashtreeManifest(node);
+    if (options.encrypt) {
+      const encrypted = await encryptHashtreeChk(encoded);
+      if (!blobMap.has(encrypted.sha256)) {
+        blobMap.set(encrypted.sha256, {
+          sha256: encrypted.sha256,
+          bytes: encrypted.bytes,
+          contentType: HASHTREE_ENCRYPTED_MEDIA_TYPE,
+        });
+      }
+      return { sha256: encrypted.sha256, key: encrypted.key };
+    }
+    const sha256 = await sha256Hex(encoded);
     if (!blobMap.has(sha256)) {
       blobMap.set(sha256, {
         sha256,
-        bytes,
+        bytes: encoded,
         contentType: HASHTREE_DIRECTORY_MEDIA_TYPE,
       });
     }
-    return sha256;
+    return { sha256 };
   }
 
   async function finalizeDir(
     dir: DirBuilder,
-  ): Promise<{ sha256: string; type: 2 | 3; totalSize: number }> {
+  ): Promise<{ sha256: string; key?: string; type: 2 | 3; totalSize: number }> {
     const entries: HashtreeLink[] = [];
 
     for (const [name, file] of dir.files) {
       entries.push({
         h: file.sha256,
+        ...(file.key ? { k: file.key } : {}),
         n: name,
         s: file.size,
         t: HASHTREE_LINK_BLOB,
@@ -266,6 +519,7 @@ export async function buildHashtreeDirectoryBlobs(
       const built = await finalizeDir(subDir);
       entries.push({
         h: built.sha256,
+        ...(built.key ? { k: built.key } : {}),
         n: name,
         s: built.totalSize,
         t: built.type,
@@ -276,13 +530,14 @@ export async function buildHashtreeDirectoryBlobs(
     const totalSize = entries.reduce((sum, entry) => sum + entry.s, 0);
 
     if (entries.length <= maxLinks) {
-      const sha256 = await storeManifest({ l: entries, t: HASHTREE_LINK_DIR });
-      return { sha256, type: HASHTREE_LINK_DIR, totalSize };
+      const stored = await storeManifest({ l: entries, t: HASHTREE_LINK_DIR });
+      return { sha256: stored.sha256, key: stored.key, type: HASHTREE_LINK_DIR, totalSize };
     }
 
     // Split large directories into canonical t = 3 fanout layers.
     let level: Array<{
       h: string;
+      k?: string;
       t: 2 | 3;
       s: number;
       count: number;
@@ -293,9 +548,10 @@ export async function buildHashtreeDirectoryBlobs(
     for (let i = 0; i < entries.length; i += maxLinks) {
       const batch = entries.slice(i, i + maxLinks);
       const batchSize = batch.reduce((sum, entry) => sum + entry.s, 0);
-      const batchHash = await storeManifest({ l: batch, t: HASHTREE_LINK_DIR });
+      const stored = await storeManifest({ l: batch, t: HASHTREE_LINK_DIR });
       level.push({
-        h: batchHash,
+        h: stored.sha256,
+        ...(stored.key ? { k: stored.key } : {}),
         t: HASHTREE_LINK_DIR,
         s: batchSize,
         count: batch.length,
@@ -308,17 +564,19 @@ export async function buildHashtreeDirectoryBlobs(
       const nextLevel: typeof level = [];
       for (let i = 0; i < level.length; i += maxLinks) {
         const batch = level.slice(i, i + maxLinks);
-        const batchHash = await storeManifest({
+        const stored = await storeManifest({
           t: HASHTREE_LINK_FANOUT,
           l: batch.map((child) => ({
             h: child.h,
+            ...(child.k ? { k: child.k } : {}),
             m: { count: child.count, first: child.first, last: child.last },
             s: child.s,
             t: child.t,
           })),
         });
         nextLevel.push({
-          h: batchHash,
+          h: stored.sha256,
+          ...(stored.key ? { k: stored.key } : {}),
           t: HASHTREE_LINK_FANOUT,
           s: batch.reduce((sum, child) => sum + child.s, 0),
           count: batch.reduce((sum, child) => sum + child.count, 0),
@@ -329,22 +587,29 @@ export async function buildHashtreeDirectoryBlobs(
       level = nextLevel;
     }
 
-    const rootHash = await storeManifest({
+    const storedRoot = await storeManifest({
       t: HASHTREE_LINK_FANOUT,
       l: level.map((child) => ({
         h: child.h,
+        ...(child.k ? { k: child.k } : {}),
         m: { count: child.count, first: child.first, last: child.last },
         s: child.s,
         t: child.t,
       })),
     });
 
-    return { sha256: rootHash, type: HASHTREE_LINK_FANOUT, totalSize };
+    return {
+      sha256: storedRoot.sha256,
+      key: storedRoot.key,
+      type: HASHTREE_LINK_FANOUT,
+      totalSize,
+    };
   }
 
   const built = await finalizeDir(root);
   return {
     rootHash: built.sha256,
+    ...(built.key ? { rootKey: built.key } : {}),
     blobs: Array.from(blobMap.values()),
   };
 }
@@ -500,6 +765,20 @@ export function decodeHashtreeManifest(bytes: Uint8Array): HashtreeManifestNode 
       throw new Error(`Hashtree link ${index} has an invalid name`);
     }
     const decoded: HashtreeLink = { h: encodeHex(link.h), s: link.s, t: link.t };
+    if (link.k !== undefined) {
+      if (!(link.k instanceof Uint8Array)) {
+        throw new Error(`Hashtree link ${index} has an invalid key`);
+      }
+      const hex = encodeHex(link.k);
+      const key = link.k.length === 32 ? `01${hex}` : hex;
+      if (!isHashtreeKey(key)) {
+        throw new Error(`Hashtree link ${index} uses an unknown encryption suite`);
+      }
+      if (isCompressedHashtreeKey(key) && link.t !== HASHTREE_LINK_BLOB) {
+        throw new Error(`Hashtree link ${index} uses compressed encryption on a non-leaf node`);
+      }
+      decoded.k = key;
+    }
     if (link.n !== undefined) decoded.n = link.n as string;
     if (link.m !== undefined && link.m && typeof link.m === "object") {
       decoded.m = link.m as Record<string, string | number>;
@@ -516,6 +795,7 @@ export type HashtreeBlobFetcher = (sha256: string) => Promise<Uint8Array | null>
 export interface HashtreeResolvedFile {
   path: string;
   sha256: string;
+  key?: string;
   size: number;
 }
 
@@ -535,37 +815,48 @@ function validateDecodedName(name: string | undefined): string {
 }
 
 /**
- * Walks a Hashtree directory tree starting at `rootHash`, verifying the
- * SHA-256 of every fetched manifest blob, and returns the flattened file list
- * plus every manifest blob hash in the tree. Throws when any manifest blob
- * cannot be fetched, fails verification, or contains unsupported entries.
+ * Walks a Hashtree directory tree starting at `rootHash` (and optional `rootKey`
+ * for encrypted trees), verifying the SHA-256 of every fetched manifest blob,
+ * and returns the flattened file list plus every manifest blob hash in the tree.
  */
 export async function resolveHashtreeDirectory(
   rootHash: string,
   fetchBlob: HashtreeBlobFetcher,
-  limits: { maxFiles?: number; maxDepth?: number; maxNodeVisits?: number } = {},
+  limits: {
+    rootKey?: string;
+    maxFiles?: number;
+    maxDepth?: number;
+    maxNodeVisits?: number;
+  } = {},
 ): Promise<ResolvedHashtreeSite> {
   const maxFiles = limits.maxFiles ?? 1_000_000;
   const maxDepth = limits.maxDepth ?? 64;
   const maxNodeVisits = limits.maxNodeVisits ?? 100_000;
   hexTo32Bytes(rootHash);
+  if (limits.rootKey !== undefined && !isManifestHashtreeKey(limits.rootKey)) {
+    throw new Error("Hashtree root key must use an uncompressed manifest suite (01 or 02)");
+  }
 
   const files: HashtreeResolvedFile[] = [];
   const treeBlobHashes = new Set<string>();
-  // Identical subtrees share a hash; fetch and verify each node only once.
+  // Identical subtrees share (hash, key); fetch and verify each node only once.
   const nodeCache = new Map<string, Promise<HashtreeManifestNode>>();
   let nodeVisits = 0;
 
-  function loadNode(hash: string): Promise<HashtreeManifestNode> {
-    let node = nodeCache.get(hash);
+  function loadNode(hash: string, key?: string): Promise<HashtreeManifestNode> {
+    const cacheKey = `${hash}:${key ?? ""}`;
+    let node = nodeCache.get(cacheKey);
     if (!node) {
-      node = fetchAndVerifyNode(hash);
-      nodeCache.set(hash, node);
+      node = fetchAndVerifyNode(hash, key);
+      nodeCache.set(cacheKey, node);
     }
     return node;
   }
 
-  async function fetchAndVerifyNode(hash: string): Promise<HashtreeManifestNode> {
+  async function fetchAndVerifyNode(hash: string, key?: string): Promise<HashtreeManifestNode> {
+    if (key !== undefined && !isManifestHashtreeKey(key)) {
+      throw new Error("Hashtree manifest node must not use compressed encryption");
+    }
     const bytes = await fetchBlob(hash);
     if (!bytes) throw new Error(`Hashtree manifest blob ${hash} could not be fetched`);
     const actual = await sha256Hex(bytes);
@@ -573,13 +864,19 @@ export async function resolveHashtreeDirectory(
       throw new Error(`Hashtree manifest blob hash mismatch: expected ${hash}, got ${actual}`);
     }
     treeBlobHashes.add(hash);
-    return decodeHashtreeManifest(bytes);
+    const plaintext = key ? await decryptHashtreeBlob(bytes, key) : bytes;
+    return decodeHashtreeManifest(plaintext);
   }
 
-  async function walk(hash: string, prefix: string, depth: number): Promise<void> {
+  async function walk(
+    hash: string,
+    key: string | undefined,
+    prefix: string,
+    depth: number,
+  ): Promise<void> {
     if (depth > maxDepth) throw new Error("Hashtree directory nesting exceeds limit");
     if (++nodeVisits > maxNodeVisits) throw new Error("Hashtree contains too many nodes");
-    const node = await loadNode(hash);
+    const node = await loadNode(hash, key);
     if (node.t === HASHTREE_LINK_FILE) {
       throw new Error("Chunked Hashtree file nodes (t = 1) are not supported as directories");
     }
@@ -589,17 +886,17 @@ export async function resolveHashtreeDirectory(
         if (link.t !== HASHTREE_LINK_DIR && link.t !== HASHTREE_LINK_FANOUT) {
           throw new Error("Hashtree fanout node may only link to directory or fanout nodes");
         }
-        await walk(link.h, prefix, depth + 1);
+        await walk(link.h, link.k, prefix, depth + 1);
         continue;
       }
 
       const name = validateDecodedName(link.n);
       const path = `${prefix}/${name}`;
       if (link.t === HASHTREE_LINK_BLOB) {
-        files.push({ path, sha256: link.h, size: link.s });
+        files.push({ path, sha256: link.h, ...(link.k ? { key: link.k } : {}), size: link.s });
         if (files.length > maxFiles) throw new Error("Hashtree contains too many files");
       } else if (link.t === HASHTREE_LINK_DIR || link.t === HASHTREE_LINK_FANOUT) {
-        await walk(link.h, path, depth + 1);
+        await walk(link.h, link.k, path, depth + 1);
       } else {
         throw new Error(
           `Chunked Hashtree file entries (t = 1) are not supported (at ${path})`,
@@ -608,7 +905,7 @@ export async function resolveHashtreeDirectory(
     }
   }
 
-  await walk(rootHash, "", 0);
+  await walk(rootHash, limits.rootKey, "", 0);
   files.sort((a, b) => compareUtf8(a.path, b.path));
   return { files, treeBlobHashes: Array.from(treeBlobHashes) };
 }
