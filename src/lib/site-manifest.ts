@@ -1,7 +1,12 @@
 import { getSeenRelays, type NostrEvent, relaySet } from "applesauce-core/helpers";
-import { getManifestRelays, NSITE_NAME_SITE_KIND, NSITE_ROOT_SITE_KIND } from "./manifest.ts";
+import {
+  getManifestRelays,
+  NSITE_NAME_MANIFEST_KINDS,
+  NSITE_ROOT_MANIFEST_KINDS,
+} from "./manifest.ts";
 import { fetchSiteManifestEventFromRelays, getUserOutboxes, syncEvents } from "./nostr.ts";
 import type { FileEntry, FileEntryWithSources } from "./nostr.ts";
+import { resolveManifestFiles, type ResolveManifestFilesOptions } from "./manifest-files.ts";
 
 export interface TrustedManifestFetchResult {
   event: NostrEvent | null;
@@ -43,7 +48,7 @@ function pickNewerManifest(a: NostrEvent | null, b: NostrEvent | null): NostrEve
     return a.created_at > b.created_at ? a : b;
   }
 
-  return a.id >= b.id ? a : b;
+  return a.id <= b.id ? a : b;
 }
 
 export function sortManifestEvents(events: NostrEvent[]): NostrEvent[] {
@@ -70,8 +75,8 @@ async function fetchSiteManifestEvents(
     const events = await syncEvents(
       relays,
       identifier
-        ? { kinds: [NSITE_NAME_SITE_KIND], authors: [pubkey], "#d": [identifier] }
-        : { kinds: [NSITE_ROOT_SITE_KIND], authors: [pubkey] },
+        ? { kinds: NSITE_NAME_MANIFEST_KINDS, authors: [pubkey], "#d": [identifier] }
+        : { kinds: NSITE_ROOT_MANIFEST_KINDS, authors: [pubkey] },
     );
 
     return sortManifestEvents(events);
@@ -177,11 +182,49 @@ export function getManifestFileEntriesWithSources(
   }));
 }
 
+/**
+ * Resolves a manifest's file entries, following a Hashtree directory root when
+ * the manifest has no `path` tags. Throws if a Hashtree root cannot be resolved.
+ */
+export async function resolveManifestFileEntries(
+  manifestEvent: NostrEvent,
+  options: ResolveManifestFilesOptions = {},
+): Promise<FileEntry[]> {
+  const resolved = await resolveManifestFiles(manifestEvent, options);
+  if (resolved.source !== "hashtree") {
+    return getManifestFileEntries(manifestEvent);
+  }
+  return resolved.files.map((file) => ({
+    path: file.path,
+    sha256: file.sha256,
+    ...(file.key ? { key: file.key } : {}),
+    event: manifestEvent,
+    size: file.size ?? 0,
+  })).sort((a, b) => a.path.localeCompare(b.path));
+}
+
+/** Like {@link resolveManifestFileEntries}, with relay source information. */
+export async function resolveManifestFileEntriesWithSources(
+  manifestEvent: NostrEvent,
+  options: ResolveManifestFilesOptions = {},
+): Promise<FileEntryWithSources[]> {
+  const foundOnRelays = Array.from(getSeenRelays(manifestEvent) ?? []);
+  return (await resolveManifestFileEntries(manifestEvent, options)).map((file) => ({
+    path: file.path,
+    sha256: file.sha256!,
+    eventId: manifestEvent.id,
+    event: manifestEvent,
+    foundOnRelays,
+    availableOnServers: [],
+  }));
+}
+
 export async function listTrustedRemoteFiles(
   relays: string[],
   pubkey: string,
   identifier?: string,
   dependencies: TrustedManifestDependencies = defaultDependencies,
+  resolveOptions: ResolveManifestFilesOptions = {},
 ): Promise<FileEntry[]> {
   const trustedManifest = await fetchTrustedSiteManifestEvent(
     relays,
@@ -194,7 +237,7 @@ export async function listTrustedRemoteFiles(
     return [];
   }
 
-  return getManifestFileEntries(trustedManifest.event);
+  return await resolveManifestFileEntries(trustedManifest.event, resolveOptions);
 }
 
 export async function listTrustedRemoteFilesWithSources(
@@ -202,6 +245,7 @@ export async function listTrustedRemoteFilesWithSources(
   pubkey: string,
   identifier?: string,
   dependencies: TrustedManifestDependencies = defaultDependencies,
+  resolveOptions: ResolveManifestFilesOptions = {},
 ): Promise<FileEntryWithSources[]> {
   const trustedManifest = await fetchTrustedSiteManifestEvent(
     relays,
@@ -214,5 +258,5 @@ export async function listTrustedRemoteFilesWithSources(
     return [];
   }
 
-  return getManifestFileEntriesWithSources(trustedManifest.event);
+  return await resolveManifestFileEntriesWithSources(trustedManifest.event, resolveOptions);
 }

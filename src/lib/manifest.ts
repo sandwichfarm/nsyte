@@ -1,11 +1,41 @@
 import { encodeHex } from "@std/encoding/hex";
 import { type EventTemplate, type NostrEvent, relaySet } from "applesauce-core/helpers";
 import { getBlossomServersFromList } from "applesauce-common/helpers";
+import { isManifestHashtreeKey } from "./hashtree.ts";
 
-// Constants for nsite nsite manifest kinds
+// Constants for nsite manifest kinds (flat path-tag and Hashtree directory root)
 export const NSITE_ROOT_SITE_KIND = 15128;
 export const NSITE_NAME_SITE_KIND = 35128;
 export const NSITE_SNAPSHOT_KIND = 5128;
+
+export const NSITE_HASHTREE_ROOT_SITE_KIND = 15138;
+export const NSITE_HASHTREE_NAME_SITE_KIND = 35138;
+export const NSITE_HASHTREE_SNAPSHOT_KIND = 5138;
+
+export const NSITE_ROOT_MANIFEST_KINDS = [NSITE_ROOT_SITE_KIND, NSITE_HASHTREE_ROOT_SITE_KIND];
+export const NSITE_NAME_MANIFEST_KINDS = [NSITE_NAME_SITE_KIND, NSITE_HASHTREE_NAME_SITE_KIND];
+export const NSITE_ALL_SITE_MANIFEST_KINDS = [
+  NSITE_ROOT_SITE_KIND,
+  NSITE_NAME_SITE_KIND,
+  NSITE_HASHTREE_ROOT_SITE_KIND,
+  NSITE_HASHTREE_NAME_SITE_KIND,
+];
+
+export function isHashtreeManifestKind(kind: number): boolean {
+  return (
+    kind === NSITE_HASHTREE_ROOT_SITE_KIND ||
+    kind === NSITE_HASHTREE_NAME_SITE_KIND ||
+    kind === NSITE_HASHTREE_SNAPSHOT_KIND
+  );
+}
+
+export function isRootSiteManifestKind(kind: number): boolean {
+  return kind === NSITE_ROOT_SITE_KIND || kind === NSITE_HASHTREE_ROOT_SITE_KIND;
+}
+
+export function isNamedSiteManifestKind(kind: number): boolean {
+  return kind === NSITE_NAME_SITE_KIND || kind === NSITE_HASHTREE_NAME_SITE_KIND;
+}
 
 const SNAPSHOT_COPYABLE_TAGS = new Set([
   "A",
@@ -44,6 +74,8 @@ export function getManifestDescription(manifest: NostrEvent): string | undefined
 export interface FilePathMapping {
   path: string;
   sha256: string;
+  key?: string;
+  size?: number;
 }
 
 /** Minimal upload-response shape needed by manifest assembly. */
@@ -90,10 +122,13 @@ export function buildManifestFileMappings(
 
   for (const response of uploadResponses) {
     if (response.success) {
-      mappings.set(response.file.path, {
+      const entry: FilePathMapping = {
         path: response.file.path,
         sha256: response.file.sha256,
-      });
+      };
+      if (response.file.key) entry.key = response.file.key;
+      if (typeof response.file.size === "number") entry.size = response.file.size;
+      mappings.set(response.file.path, entry);
     }
   }
 
@@ -103,7 +138,10 @@ export function buildManifestFileMappings(
       (mapped) => normalizeManifestPath(mapped) === normalized,
     );
     if (!alreadyInMap) {
-      mappings.set(local.path, { path: local.path, sha256: local.sha256 });
+      const entry: FilePathMapping = { path: local.path, sha256: local.sha256 };
+      if (local.key) entry.key = local.key;
+      if (typeof local.size === "number") entry.size = local.size;
+      mappings.set(local.path, entry);
     }
   }
 
@@ -113,8 +151,13 @@ export function buildManifestFileMappings(
       (r) => r.success && normalizeManifestPath(r.file.path) === normalizedFallback,
     );
     const fallbackHash = fallbackUpload?.file.sha256 ?? fallbackFile.sha256;
+    const fallbackKey = fallbackUpload?.file.key ?? fallbackFile.key;
+    const fallbackSize = fallbackUpload?.file.size ?? fallbackFile.size;
     if (fallbackHash) {
-      mappings.set("/404.html", { path: "/404.html", sha256: fallbackHash });
+      const entry: FilePathMapping = { path: "/404.html", sha256: fallbackHash };
+      if (fallbackKey) entry.key = fallbackKey;
+      if (typeof fallbackSize === "number") entry.size = fallbackSize;
+      mappings.set("/404.html", entry);
     }
   }
 
@@ -136,13 +179,48 @@ export function getManifestAggregateHash(manifest: NostrEvent): string | undefin
   return manifest.tags.find((tag) => tag[0] === "x" && tag[2] === "aggregate")?.[1];
 }
 
+export interface HashtreeRootRef {
+  sha256: string;
+  key?: string;
+}
+
+/**
+ * Returns the Hashtree directory root hash (and optional root decryption key)
+ * for a NIP-5A Hashtree manifest (kinds 15138 / 35138 / 5138), or undefined.
+ */
+export function getManifestHashtreeRef(
+  manifest: Pick<NostrEvent, "kind" | "tags">,
+): HashtreeRootRef | undefined {
+  if (!isHashtreeManifestKind(manifest.kind)) return undefined;
+  const roots = manifest.tags.filter((t) => t[0] === "x");
+  const keys = manifest.tags.filter((t) => t[0] === "key");
+  if (roots.length !== 1) return undefined;
+  const hash = roots[0][1];
+  if (!hash || !/^[0-9a-f]{64}$/.test(hash)) return undefined;
+  if (keys.length === 0) return { sha256: hash };
+  if (keys.length !== 1 || !isManifestHashtreeKey(keys[0][1])) return undefined;
+  return { sha256: hash, key: keys[0][1] };
+}
+
+/** Returns the Hashtree directory root hash if present. */
+export function getManifestHashtreeRoot(
+  manifest: Pick<NostrEvent, "tags"> & { kind?: number },
+): string | undefined {
+  if (typeof manifest.kind === "number" && isHashtreeManifestKind(manifest.kind)) {
+    return getManifestHashtreeRef(manifest as Pick<NostrEvent, "kind" | "tags">)?.sha256;
+  }
+  const tag = manifest.tags.find((t) => t[0] === "x" && t[2] === "hashtree");
+  const hash = tag?.[1];
+  return hash && /^[0-9a-f]{64}$/.test(hash) ? hash : undefined;
+}
+
 /** Builds the canonical address string for a root or named site manifest */
 export function buildSiteAddress(manifest: Pick<NostrEvent, "kind" | "pubkey" | "tags">): string {
-  if (manifest.kind === NSITE_ROOT_SITE_KIND) {
-    return `${NSITE_ROOT_SITE_KIND}:${manifest.pubkey}:`;
+  if (isRootSiteManifestKind(manifest.kind)) {
+    return `${manifest.kind}:${manifest.pubkey}:`;
   }
 
-  if (manifest.kind !== NSITE_NAME_SITE_KIND) {
+  if (!isNamedSiteManifestKind(manifest.kind)) {
     throw new Error(`Unsupported manifest kind for site address: ${manifest.kind}`);
   }
 
@@ -151,7 +229,7 @@ export function buildSiteAddress(manifest: Pick<NostrEvent, "kind" | "pubkey" | 
     throw new Error("Named site manifest is missing d tag");
   }
 
-  return `${NSITE_NAME_SITE_KIND}:${manifest.pubkey}:${identifier}`;
+  return `${manifest.kind}:${manifest.pubkey}:${identifier}`;
 }
 
 /**
@@ -188,8 +266,16 @@ export async function computeManifestAggregateHash(
  * Rejects manifests that include multiple aggregate x tags.
  */
 export async function getOrComputeManifestAggregateTag(
-  manifest: Pick<NostrEvent, "tags">,
-): Promise<["x", string, "aggregate"]> {
+  manifest: Pick<NostrEvent, "tags"> & { kind?: number },
+): Promise<["x", string, "aggregate"] | ["x", string]> {
+  if (typeof manifest.kind === "number" && isHashtreeManifestKind(manifest.kind)) {
+    const ref = getManifestHashtreeRef(manifest as Pick<NostrEvent, "kind" | "tags">);
+    if (!ref) {
+      throw new Error("Hashtree manifest is missing a valid root x tag");
+    }
+    return ["x", ref.sha256];
+  }
+
   const aggregateTags = manifest.tags.filter((tag) => tag[0] === "x" && tag[2] === "aggregate");
 
   if (aggregateTags.length > 1) {
@@ -231,11 +317,13 @@ export async function createSnapshotTemplate(
   overrides: SnapshotTagOverrides = {},
 ): Promise<EventTemplate> {
   if (
-    sourceManifest.kind !== NSITE_ROOT_SITE_KIND && sourceManifest.kind !== NSITE_NAME_SITE_KIND
+    !isRootSiteManifestKind(sourceManifest.kind) &&
+    !isNamedSiteManifestKind(sourceManifest.kind)
   ) {
     throw new Error(`Snapshots can only be created from root or named site manifests`);
   }
 
+  const isHashtree = isHashtreeManifestKind(sourceManifest.kind);
   const tags: string[][] = [];
   tags.push(["a", buildSiteAddress(sourceManifest)]);
 
@@ -258,7 +346,7 @@ export async function createSnapshotTemplate(
       continue;
     }
 
-    if (tag[0] === "x") {
+    if (tag[0] === "x" || (isHashtree && tag[0] === "path")) {
       continue;
     }
 
@@ -282,10 +370,16 @@ export async function createSnapshotTemplate(
   }
 
   tags.push(await getOrComputeManifestAggregateTag(sourceManifest));
+  if (isHashtree) {
+    const ref = getManifestHashtreeRef(sourceManifest);
+    if (ref?.key) {
+      tags.push(["key", ref.key]);
+    }
+  }
   tags.push(["client", "nsyte"]);
 
   return {
-    kind: NSITE_SNAPSHOT_KIND,
+    kind: isHashtree ? NSITE_HASHTREE_SNAPSHOT_KIND : NSITE_SNAPSHOT_KIND,
     created_at: createdAt ?? Math.floor(Date.now() / 1000),
     tags,
     content: "",
@@ -294,6 +388,7 @@ export async function createSnapshotTemplate(
 
 /** Returns the files from a manifest event */
 export function getManifestFiles(manifest: NostrEvent): FilePathMapping[] {
+  if (isHashtreeManifestKind(manifest.kind)) return [];
   return manifest.tags.filter((tag) => tag[0] === "path").map((tag) => ({
     path: tag[1],
     sha256: tag[2],
@@ -301,12 +396,10 @@ export function getManifestFiles(manifest: NostrEvent): FilePathMapping[] {
 }
 
 /**
- * Create a site manifest event (NIP-XX)
- * @param signer - Signer for the event
- * @param pubkey - Public key of the site owner
+ * Create a site manifest event (NIP-5A)
  * @param files - Array of file path mappings (path -> sha256)
- * @param identifier - Optional site identifier for named sites (kind 35128). If not provided, creates root site (kind 15128)
- * @param metadata - Optional metadata (title, description, servers, relays)
+ * @param identifier - Optional site identifier for named sites (kind 35128 / 35138). If not provided, creates root site (kind 15128 / 15138)
+ * @param metadata - Optional metadata (title, description, servers, relays, hashtreeRoot, hashtreeKey)
  */
 export function createSiteManifestTemplate(
   files: FilePathMapping[],
@@ -317,20 +410,33 @@ export function createSiteManifestTemplate(
     servers?: string[];
     relays?: string[];
     source?: string;
+    hashtreeRoot?: string;
+    hashtreeKey?: string;
+    omitPaths?: boolean;
   },
   createdAt?: number,
 ): EventTemplate {
   const tags: string[][] = [];
+  const isHashtree = Boolean(metadata?.hashtreeRoot);
 
-  // Add d tag for named sites (kind 35128)
+  // Add d tag for named sites (kind 35128 / 35138)
   if (identifier) {
     tags.push(["d", identifier]);
   }
 
-  // Add path tags for all files
-  for (const file of files) {
-    const normalizedPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
-    tags.push(["path", normalizedPath, file.sha256]);
+  if (isHashtree) {
+    tags.push(["x", metadata!.hashtreeRoot!]);
+    if (metadata?.hashtreeKey) {
+      if (!isManifestHashtreeKey(metadata.hashtreeKey)) {
+        throw new Error("Hashtree manifest root key must use an uncompressed suite (01 or 02)");
+      }
+      tags.push(["key", metadata.hashtreeKey]);
+    }
+  } else {
+    for (const file of files) {
+      const normalizedPath = file.path.startsWith("/") ? file.path : `/${file.path}`;
+      tags.push(["path", normalizedPath, file.sha256]);
+    }
   }
 
   // Add optional server tags
@@ -362,8 +468,9 @@ export function createSiteManifestTemplate(
 
   tags.push(["client", "nsyte"]);
 
-  // Use kind 35128 for named sites, 15128 for root site
-  const kind = identifier ? NSITE_NAME_SITE_KIND : NSITE_ROOT_SITE_KIND;
+  const kind = isHashtree
+    ? (identifier ? NSITE_HASHTREE_NAME_SITE_KIND : NSITE_HASHTREE_ROOT_SITE_KIND)
+    : (identifier ? NSITE_NAME_SITE_KIND : NSITE_ROOT_SITE_KIND);
 
   return {
     kind,

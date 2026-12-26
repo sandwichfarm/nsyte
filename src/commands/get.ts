@@ -5,22 +5,13 @@ import nsyte from "./root.ts";
 import { readProjectFile } from "../lib/config.ts";
 import { DownloadService } from "../lib/download.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
+import { decryptHashtreeBlob } from "../lib/hashtree.ts";
 import { createLogger } from "../lib/logger.ts";
-import {
-  type FilePathMapping,
-  getManifestFiles,
-  getManifestServers,
-  normalizeSitePath,
-} from "../lib/manifest.ts";
+import { type FilePathMapping, getManifestFiles, getManifestServers, normalizeSitePath } from "../lib/manifest.ts";
+import { resolveManifestFiles } from "../lib/manifest-files.ts";
 import { getUserBlossomServers, getUserDisplayName } from "../lib/nostr.ts";
-import {
-  resolvePubkey,
-  resolveRelays,
-  type ResolverOptions,
-  resolveServers,
-} from "../lib/resolver-utils.ts";
+import { resolvePubkey, resolveRelays, type ResolverOptions, resolveServers} from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
-
 const log = createLogger("get");
 
 interface GetCommandOptions extends ResolverOptions {
@@ -104,10 +95,11 @@ export function registerGetCommand(): void {
         }
 
         const normalizedRemotePath = normalizeSitePath(remotePath);
-        const manifestFile = lookupManifestFile(
-          getManifestFiles(trustedManifest.event),
-          remotePath,
-        );
+        const configuredServers = resolveServers(options, config);
+        const resolvedFiles = await resolveManifestFiles(trustedManifest.event, {
+          servers: configuredServers,
+        });
+        const manifestFile = lookupManifestFile(resolvedFiles.files, remotePath);
         if (manifestFile.kind === "invalid") {
           throw new Error(`Invalid manifest entry for ${normalizedRemotePath}`);
         }
@@ -116,7 +108,6 @@ export function registerGetCommand(): void {
         }
         const fileEntry = manifestFile.file;
 
-        const configuredServers = resolveServers(options, config);
         const manifestServers = getManifestServers(trustedManifest.event).map((url) =>
           url.toString()
         );
@@ -139,7 +130,13 @@ export function registerGetCommand(): void {
           throw new Error(`Unable to download ${normalizedRemotePath} from any configured server.`);
         }
 
-        await writeGetOutput(downloadedData, options.output);
+        const outputData = fileEntry.key
+          ? await decryptHashtreeBlob(downloadedData, fileEntry.key, {
+            expectedSize: fileEntry.size,
+          })
+          : downloadedData;
+
+        await writeGetOutput(outputData, options.output);
 
         if (options.output) {
           console.log(colors.green(`Downloaded ${normalizedRemotePath} to ${options.output}`));

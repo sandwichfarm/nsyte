@@ -36,7 +36,11 @@ import { createEventSync } from "./event-sync.ts";
 import {
   createSiteManifestTemplate,
   type FilePathMapping,
+  NSITE_HASHTREE_NAME_SITE_KIND,
+  NSITE_HASHTREE_ROOT_SITE_KIND,
+  NSITE_NAME_MANIFEST_KINDS,
   NSITE_NAME_SITE_KIND,
+  NSITE_ROOT_MANIFEST_KINDS,
   NSITE_ROOT_SITE_KIND,
 } from "./manifest.ts";
 import type { ByteArray } from "./types.ts";
@@ -234,6 +238,7 @@ export async function fetchUserRelayList(
 export interface FileEntry {
   path: string;
   sha256: string;
+  key?: string;
   data?: ByteArray;
   size?: number;
   contentType?: string;
@@ -261,6 +266,9 @@ export interface SiteManifestMetadata {
   servers?: string[];
   relays?: string[];
   source?: string;
+  hashtreeRoot?: string;
+  hashtreeKey?: string;
+  omitPaths?: boolean;
 }
 
 /**
@@ -343,27 +351,37 @@ export async function fetchSiteManifestEventFromRelays(
   );
 
   try {
-    const event = await lastValueFrom(
+    const events = await lastValueFrom(
       pool.request(
         relays,
         identifier
           ? {
-            kinds: [NSITE_NAME_SITE_KIND],
+            kinds: NSITE_NAME_MANIFEST_KINDS,
             authors: [pubkey],
             "#d": [identifier],
-            limit: 1,
           }
           : {
-            kinds: [NSITE_ROOT_SITE_KIND],
+            kinds: NSITE_ROOT_MANIFEST_KINDS,
             authors: [pubkey],
-            limit: 1,
           },
       ).pipe(
         mapEventsToStore(store),
+        mapEventsToTimeline(),
         simpleTimeout(timeout),
       ),
-      { defaultValue: null },
+      { defaultValue: [] },
     );
+
+    let event: NostrEvent | null = null;
+    for (const candidate of events) {
+      if (
+        !event ||
+        candidate.created_at > event.created_at ||
+        (candidate.created_at === event.created_at && candidate.id < event.id)
+      ) {
+        event = candidate;
+      }
+    }
 
     if (!event) {
       log.warn(
@@ -373,7 +391,7 @@ export async function fetchSiteManifestEventFromRelays(
       );
     }
 
-    return event ?? null;
+    return event;
   } catch (error) {
     log.error(`Error fetching manifest events: ${getErrorMessage(error)}`);
     return null;
@@ -386,11 +404,23 @@ export async function getSiteManifestEvent(
   pubkey: string,
   identifier?: string,
 ): Promise<NostrEvent | null> {
-  return store.getReplaceable(
+  const flat = store.getReplaceable(
     identifier ? NSITE_NAME_SITE_KIND : NSITE_ROOT_SITE_KIND,
     pubkey,
     identifier,
-  ) || await fetchSiteManifestEvent(relays, pubkey, identifier);
+  );
+  const hashtree = store.getReplaceable(
+    identifier ? NSITE_HASHTREE_NAME_SITE_KIND : NSITE_HASHTREE_ROOT_SITE_KIND,
+    pubkey,
+    identifier,
+  );
+  if (flat && hashtree) {
+    if (flat.created_at !== hashtree.created_at) {
+      return flat.created_at > hashtree.created_at ? flat : hashtree;
+    }
+    return flat.id < hashtree.id ? flat : hashtree;
+  }
+  return flat || hashtree || await fetchSiteManifestEvent(relays, pubkey, identifier);
 }
 
 /**

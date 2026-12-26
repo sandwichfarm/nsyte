@@ -3,11 +3,16 @@ import { renderLoadingScreen } from "../ui/browse/renderer.ts";
 import { blossomUrl } from "./blossom.ts";
 import { createLogger } from "./logger.ts";
 import {
+  type FilePathMapping,
   getManifestFiles,
   getManifestTitle,
-  NSITE_NAME_SITE_KIND,
-  NSITE_ROOT_SITE_KIND,
+  isNamedSiteManifestKind,
+  isRootSiteManifestKind,
+  NSITE_ALL_SITE_MANIFEST_KINDS,
+  NSITE_NAME_MANIFEST_KINDS,
+  NSITE_ROOT_MANIFEST_KINDS,
 } from "./manifest.ts";
+import { resolveManifestFiles } from "./manifest-files.ts";
 import type { FileEntryWithSources } from "./nostr.ts";
 import { fetchServerListEvents, getUserOutboxes, syncEvents } from "./nostr.ts";
 import { extractServersFromEvent, extractServersFromManifestEvents } from "./utils.ts";
@@ -60,7 +65,7 @@ export async function fetchAllSites(
 
   try {
     events = await syncEvents(mergedRelays, {
-      kinds: [NSITE_ROOT_SITE_KIND, NSITE_NAME_SITE_KIND],
+      kinds: NSITE_ALL_SITE_MANIFEST_KINDS,
       authors: [pubkey],
     });
   } catch (error) {
@@ -79,15 +84,23 @@ export async function fetchAllSites(
   const namedSitesMap = new Map<string, NostrEvent>();
 
   for (const event of events) {
-    if (event.kind === NSITE_ROOT_SITE_KIND) {
-      if (!latestRootSite || event.created_at > latestRootSite.created_at) {
+    if (isRootSiteManifestKind(event.kind)) {
+      if (
+        !latestRootSite ||
+        event.created_at > latestRootSite.created_at ||
+        (event.created_at === latestRootSite.created_at && event.id < latestRootSite.id)
+      ) {
         latestRootSite = event;
       }
-    } else if (event.kind === NSITE_NAME_SITE_KIND) {
+    } else if (isNamedSiteManifestKind(event.kind)) {
       const identifier = event.tags.find((tag) => tag[0] === "d")?.[1];
       if (identifier) {
         const existing = namedSitesMap.get(identifier);
-        if (!existing || event.created_at > existing.created_at) {
+        if (
+          !existing ||
+          event.created_at > existing.created_at ||
+          (event.created_at === existing.created_at && event.id < existing.id)
+        ) {
           namedSitesMap.set(identifier, event);
         }
       }
@@ -133,11 +146,11 @@ export async function listRemoteFilesWithProgress(
   const eventMap = new Map<string, { event: NostrEvent; foundOnRelays: Set<string> }>();
   const filter: Filter = { authors: [pubkey] };
   if (siteIdentifier === null) {
-    filter.kinds = [NSITE_ROOT_SITE_KIND];
+    filter.kinds = NSITE_ROOT_MANIFEST_KINDS;
   } else if (siteIdentifier === undefined) {
-    filter.kinds = [NSITE_ROOT_SITE_KIND, NSITE_NAME_SITE_KIND];
+    filter.kinds = NSITE_ALL_SITE_MANIFEST_KINDS;
   } else {
-    filter.kinds = [NSITE_NAME_SITE_KIND];
+    filter.kinds = NSITE_NAME_MANIFEST_KINDS;
     filter["#d"] = [siteIdentifier];
   }
 
@@ -166,25 +179,25 @@ export async function listRemoteFilesWithProgress(
 
   // Parse path tags from each manifest event
   for (const [eventId, { event, foundOnRelays }] of eventMap) {
-    // Extract all path tags from the manifest
-    const pathTags = event.tags.filter((tag) => tag[0] === "path");
+    // Resolve files from path tags, or from the Hashtree root for Hashtree-only manifests
+    let manifestFiles: FilePathMapping[];
+    try {
+      manifestFiles = (await resolveManifestFiles(event)).files;
+    } catch (error) {
+      log.warn(`Could not resolve Hashtree files for manifest ${eventId}: ${error}`);
+      continue;
+    }
 
-    for (const pathTag of pathTags) {
-      // Path tag format: ["path", "/absolute/path", "sha256hash"]
-      if (pathTag.length >= 3) {
-        const path = pathTag[1];
-        const sha256 = pathTag[2];
-
-        if (path && sha256) {
-          fileEntries.push({
-            path,
-            sha256,
-            eventId,
-            event,
-            foundOnRelays: Array.from(foundOnRelays),
-            availableOnServers: [], // Will be populated with actual availability check
-          });
-        }
+    for (const { path, sha256 } of manifestFiles) {
+      if (path && sha256) {
+        fileEntries.push({
+          path,
+          sha256,
+          eventId,
+          event,
+          foundOnRelays: Array.from(foundOnRelays),
+          availableOnServers: [], // Will be populated with actual availability check
+        });
       }
     }
   }

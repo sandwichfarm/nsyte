@@ -2,7 +2,7 @@ import { colors } from "@cliffy/ansi/colors";
 import { readProjectFile } from "../lib/config.ts";
 import { NSYTE_BROADCAST_RELAYS } from "../lib/constants.ts";
 import { handleError } from "../lib/error-utils.ts";
-import { getManifestFiles } from "../lib/manifest.ts";
+import { resolveManifestFiles } from "../lib/manifest-files.ts";
 import { getUserDisplayName } from "../lib/nostr.ts";
 import { resolvePubkey, resolveRelays } from "../lib/resolver-utils.ts";
 import { resolvePromptSec } from "../lib/auth/prompt-secret.ts";
@@ -124,7 +124,9 @@ export function registerListCommand() {
       }
 
       const manifest = trustedManifest.event;
-      const files = getManifestFiles(manifest).map((file) => ({
+      const files = (await resolveManifestFiles(manifest, {
+        servers: projectConfig?.servers ?? [],
+      })).files.map((file) => ({
         path: file.path,
         sha256: file.sha256,
         eventId: manifest.id,

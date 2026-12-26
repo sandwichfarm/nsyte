@@ -20,6 +20,9 @@ interface DeployEventOptions {
   handlerKinds?: string;
   servers?: string;
   relays?: string;
+  hashtreeRoot?: string;
+  hashtreeKey?: string;
+  omitPaths?: boolean;
 }
 
 /**
@@ -52,9 +55,12 @@ export function collectDeployEvents(
     servers: manifestServers,
     relays: manifestRelays,
     source: config.source,
+    hashtreeRoot: options.hashtreeRoot,
+    hashtreeKey: options.hashtreeKey,
+    omitPaths: options.omitPaths,
   });
 
-  const manifestKind = siteId ? NSITE_NAME_SITE_KIND : NSITE_ROOT_SITE_KIND;
+  const manifestKind = manifestTemplate.kind;
   events.push({
     label: `Site Manifest (kind ${manifestKind})`,
     kind: manifestKind,

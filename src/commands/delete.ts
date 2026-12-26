@@ -22,6 +22,7 @@ import {
 } from "../lib/manifest.ts";
 import { resolveRelays } from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
+import { resolveManifestPathTags, warnUnresolvedHashtree } from "../lib/manifest-files.ts";
 import { formatSectionHeader } from "../ui/formatters.ts";
 import { formatManifestIdWithAge } from "../ui/time-formatter.ts";
 import nsyte from "./root.ts";
@@ -57,6 +58,7 @@ async function handleDeleteDryRun(
   pathTags: string[][],
   options: DeleteDryRunOptions,
   servers: string[],
+  treeBlobHashes: string[] = [],
 ): Promise<void> {
   const deleteTemplate = await createDeleteEventTemplate([manifest], options.createdAt);
 
@@ -76,6 +78,7 @@ async function handleDeleteDryRun(
 
   if (options.includeBlobs) {
     const blobHashes = collectBlobHashes(pathTags);
+    for (const hash of treeBlobHashes) blobHashes.add(hash);
     console.log(
       colors.yellow(
         `Dry run only: ${blobHashes.size} blob(s) would be deleted from ${servers.length} server(s).`,
@@ -548,7 +551,14 @@ export function registerDeleteCommand() {
         );
 
         // Show what will be deleted
-        const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
+        const blobServers = options.servers
+          ? options.servers.split(",").map((s: string) => s.trim()).filter((s: string) => s)
+          : (config.servers || []);
+        const { pathTags, treeBlobHashes, error: treeError } = await resolveManifestPathTags(
+          manifest,
+          { servers: blobServers },
+        );
+        warnUnresolvedHashtree(treeError);
         const fileCount = pathTags.length;
 
         console.log(
@@ -574,6 +584,7 @@ export function registerDeleteCommand() {
             pathTags,
             options,
             servers,
+            treeBlobHashes,
           );
           if ("close" in signer && typeof signer.close === "function") {
             await signer.close();
@@ -624,7 +635,7 @@ export function registerDeleteCommand() {
             console.log(colors.cyan("\n🌸 Deleting blobs from blossom servers..."));
 
             // Extract blob hashes from manifest path tags
-            const blobHashes = new Set<string>();
+            const blobHashes = new Set<string>(treeBlobHashes);
             for (const pathTag of pathTags) {
               // Path tag format: ["path", "/path", "sha256hash"]
               if (pathTag.length >= 3) {
@@ -717,7 +728,11 @@ export function registerDeleteCommand() {
       }
 
       // Show what will be deleted
-      const pathTags = manifest.tags.filter((tag) => tag[0] === "path");
+      const { pathTags, treeBlobHashes, error: treeError } = await resolveManifestPathTags(
+        manifest,
+        { servers },
+      );
+      warnUnresolvedHashtree(treeError);
       const fileCount = pathTags.length;
 
       console.log(
@@ -732,7 +747,14 @@ export function registerDeleteCommand() {
       }
 
       if (options.dryRun) {
-        await handleDeleteDryRun("root site", manifest, pathTags, options, servers);
+        await handleDeleteDryRun(
+          "root site",
+          manifest,
+          pathTags,
+          options,
+          servers,
+          treeBlobHashes,
+        );
         if ("close" in signer && typeof signer.close === "function") {
           await signer.close();
         }
@@ -777,7 +799,7 @@ export function registerDeleteCommand() {
         console.log(colors.cyan("\n🌸 Deleting blobs from blossom servers..."));
 
         // Extract blob hashes from manifest path tags
-        const blobHashes = new Set<string>();
+        const blobHashes = new Set<string>(treeBlobHashes);
         for (const pathTag of pathTags) {
           // Path tag format: ["path", "/path", "sha256hash"]
           if (pathTag.length >= 3) {

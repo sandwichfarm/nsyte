@@ -5,7 +5,8 @@ import { checkBlossomServersForFile } from "../lib/browse-loader.ts";
 import { readProjectFile } from "../lib/config.ts";
 import { NSYTE_BROADCAST_RELAYS } from "../lib/constants.ts";
 import { handleError } from "../lib/error-utils.ts";
-import { getManifestFiles, getManifestServers } from "../lib/manifest.ts";
+import { getManifestFiles, getManifestHashtreeRoot, getManifestServers } from "../lib/manifest.ts";
+import { resolveManifestFiles } from "../lib/manifest-files.ts";
 import {
   type FileEntryWithSources,
   getUserBlossomServers,
@@ -255,7 +256,9 @@ export function registerStatusCommand() {
       }
 
       const manifest = trustedManifest.event;
-      let files: FileEntryWithSources[] = getManifestFiles(manifest).map((file) => ({
+      let files: FileEntryWithSources[] = (await resolveManifestFiles(manifest)).files.map((
+        file,
+      ) => ({
         path: file.path,
         sha256: file.sha256,
         eventId: manifest.id,
@@ -338,10 +341,12 @@ export function registerStatusCommand() {
         const eventFiles = getManifestFiles(event);
         const seenRelays = Array.from(getSeenRelays(event) ?? []).sort();
         const label = index === 0 ? colors.green("latest") : colors.yellow(`older #${index}`);
+        const hashtreeRoot = getManifestHashtreeRoot(event);
+        const fileSummary = eventFiles.length === 0 && hashtreeRoot
+          ? `hashtree ${hashtreeRoot.slice(0, 8)}...`
+          : `${eventFiles.length} files`;
         console.log(
-          `  ${label} ${
-            formatManifestIdWithAge(event.id, event.created_at)
-          } (${eventFiles.length} files)`,
+          `  ${label} ${formatManifestIdWithAge(event.id, event.created_at)} (${fileSummary})`,
         );
         if (seenRelays.length > 0) {
           const relayList = seenRelays.map((relay) => {

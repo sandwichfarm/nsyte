@@ -8,8 +8,9 @@ import {
   getManifestDescription,
   getManifestFiles,
   getManifestTitle,
-  NSITE_NAME_SITE_KIND,
-  NSITE_ROOT_SITE_KIND,
+  isNamedSiteManifestKind,
+  isRootSiteManifestKind,
+  NSITE_ALL_SITE_MANIFEST_KINDS,
 } from "../lib/manifest.ts";
 import { getUserDisplayName, getUserOutboxes, syncEvents } from "../lib/nostr.ts";
 import { resolvePubkey, resolveRelays } from "../lib/resolver-utils.ts";
@@ -117,7 +118,7 @@ export function registerSitesCommand() {
       let events: NostrEvent[] = [];
       try {
         const filter = {
-          kinds: [NSITE_ROOT_SITE_KIND, NSITE_NAME_SITE_KIND],
+          kinds: NSITE_ALL_SITE_MANIFEST_KINDS,
           authors: [pubkey],
         };
 
@@ -146,17 +147,25 @@ export function registerSitesCommand() {
       const namedSitesMap = new Map<string, NostrEvent>(); // Map identifier -> latest event
 
       for (const event of events) {
-        if (event.kind === NSITE_ROOT_SITE_KIND) {
-          // For root sites, keep only the latest one
-          if (rootSites.length === 0 || event.created_at > rootSites[0].created_at) {
+        if (isRootSiteManifestKind(event.kind)) {
+          // For root sites, keep only the latest one (NIP-01 tie-break: lowest id)
+          if (
+            rootSites.length === 0 ||
+            event.created_at > rootSites[0].created_at ||
+            (event.created_at === rootSites[0].created_at && event.id < rootSites[0].id)
+          ) {
             rootSites[0] = event;
           }
-        } else if (event.kind === NSITE_NAME_SITE_KIND) {
+        } else if (isNamedSiteManifestKind(event.kind)) {
           // For named sites, keep the latest for each identifier
           const identifier = event.tags.find((tag) => tag[0] === "d")?.[1];
           if (identifier) {
             const existing = namedSitesMap.get(identifier);
-            if (!existing || event.created_at > existing.created_at) {
+            if (
+              !existing ||
+              event.created_at > existing.created_at ||
+              (event.created_at === existing.created_at && event.id < existing.id)
+            ) {
               namedSitesMap.set(identifier, event);
             }
           }
