@@ -5,8 +5,6 @@ import {
   buildManifestFileMappings,
   createSiteManifestTemplate,
   findFallbackFile,
-  NSITE_NAME_SITE_KIND,
-  NSITE_ROOT_SITE_KIND,
 } from "../manifest.ts";
 import type { DryRunEvent } from "./types.ts";
 import { parseRelayInput } from "../utils.ts";
