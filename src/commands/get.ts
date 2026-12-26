@@ -7,29 +7,17 @@ import { DownloadService } from "../lib/download.ts";
 import { getErrorMessage } from "../lib/error-utils.ts";
 import { decryptHashtreeBlob } from "../lib/hashtree.ts";
 import { createLogger } from "../lib/logger.ts";
-import { type FilePathMapping, getManifestServers } from "../lib/manifest.ts";
+import { type FilePathMapping, getManifestFiles, getManifestServers, normalizeSitePath } from "../lib/manifest.ts";
 import { resolveManifestFiles } from "../lib/manifest-files.ts";
 import { getUserBlossomServers, getUserDisplayName } from "../lib/nostr.ts";
-import {
-  resolvePubkey,
-  resolveRelays,
-  type ResolverOptions,
-  resolveServers,
-} from "../lib/resolver-utils.ts";
+import { resolvePubkey, resolveRelays, type ResolverOptions, resolveServers} from "../lib/resolver-utils.ts";
 import { fetchTrustedSiteManifestEvent } from "../lib/site-manifest.ts";
-
 const log = createLogger("get");
 
 interface GetCommandOptions extends ResolverOptions {
   output?: string;
   name?: string;
   config?: string;
-}
-
-function normalizeSitePath(path: string): string {
-  const normalized = path.trim().replace(/\\+/g, "/");
-  const withLeadingSlash = normalized.startsWith("/") ? normalized : `/${normalized}`;
-  return withLeadingSlash.replace(/\/+/g, "/");
 }
 
 function mergeUniqueStrings(...values: Array<string[] | undefined>): string[] {

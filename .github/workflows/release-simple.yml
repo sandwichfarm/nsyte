@@ -13,6 +13,7 @@ permissions:
 
 jobs:
   build-and-release:
+    if: github.ref == 'refs/heads/main'
     name: Build All Binaries
     runs-on: ubuntu-latest
 
@@ -26,8 +27,13 @@ jobs:
           deno-version: v2.x
 
       - name: Extract version
+        env:
+          VERSION: ${{ inputs.tag }}
         run: |
-          VERSION="${{ github.event.inputs.tag }}"
+          [[ "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Only Stable releases can use the fallback workflow."
+            exit 1
+          }
           echo "VERSION=${VERSION#v}" >> $GITHUB_ENV
           echo "TAG=$VERSION" >> $GITHUB_ENV
 

@@ -55,6 +55,7 @@ export default defineConfig({
           { text: "bunker", link: "/usage/commands/bunker" },
           { text: "ci", link: "/usage/commands/ci" },
           { text: "config", link: "/usage/commands/config" },
+          { text: "create", link: "/usage/commands/create" },
           { text: "debug", link: "/usage/commands/debug" },
           { text: "delete", link: "/usage/commands/delete" },
           { text: "deploy", link: "/usage/commands/deploy" },

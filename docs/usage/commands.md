@@ -25,6 +25,7 @@ in detail on its own page.
 - [`nsyte browse`](commands/browse.md) — Interactive TUI browser for managing files
 - [`nsyte download`](commands/download.md) — Download all published files (alias: `dl`)
 - [`nsyte get`](commands/get.md) — Download a single file from a site manifest
+- [`nsyte create`](commands/create.md) — Create an empty site manifest for `put` to add files to
 - [`nsyte put`](commands/put.md) — Upload a single file into an existing site manifest
 - [`nsyte delete`](commands/delete.md) — Selectively remove published files (aliases: `purge`,
   `prg`)

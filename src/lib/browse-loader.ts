@@ -1,5 +1,6 @@
 import { type Filter, getSeenRelays, type NostrEvent, relaySet } from "applesauce-core/helpers";
 import { renderLoadingScreen } from "../ui/browse/renderer.ts";
+import { blossomUrl } from "./blossom.ts";
 import { createLogger } from "./logger.ts";
 import {
   type FilePathMapping,
@@ -409,12 +410,10 @@ async function checkSingleServer(
     return false;
   }
 
-  const url = server.endsWith("/") ? server.slice(0, -1) : server;
-
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const timeoutMs = 5000 + (attempt * 2000); // 5s, 7s, 9s timeouts
-      const response = await fetch(`${url}/${sha256}`, {
+      const response = await fetch(blossomUrl(server, sha256), {
         method: "HEAD",
         signal: AbortSignal.timeout(timeoutMs),
         headers: {
@@ -453,7 +452,7 @@ async function checkSingleServer(
         // Network error, timeout, etc - retry with exponential backoff
         const backoffMs = Math.pow(2, attempt) * 1000 + Math.random() * 1000;
         log.debug(
-          `Failed to check ${server}/${sha256} (attempt ${attempt + 1}/${
+          `Failed to check ${sha256} on ${server} (attempt ${attempt + 1}/${
             maxRetries + 1
           }): ${error}. Retrying in ${backoffMs}ms`,
         );
@@ -461,7 +460,9 @@ async function checkSingleServer(
         continue;
       } else {
         // Final attempt failed
-        log.debug(`Failed to check ${server}/${sha256} after ${maxRetries + 1} attempts: ${error}`);
+        log.debug(
+          `Failed to check ${sha256} on ${server} after ${maxRetries + 1} attempts: ${error}`,
+        );
         recordServerFailure(server);
         return false;
       }
