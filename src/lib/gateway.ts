@@ -19,6 +19,7 @@ import {
 import { truncateHash } from "../ui/browse/renderer.ts";
 import { formatAge } from "../ui/time-formatter.ts";
 import { DownloadService } from "./download.ts";
+import { decryptHashtreeBlob } from "./hashtree.ts";
 import { createLogger } from "./logger.ts";
 import {
   getManifestFiles,
@@ -1408,6 +1409,19 @@ export class NsiteGatewayServer {
             log.debug(
               `Failed to download ${tryFile.path} from any of: ${userServers.join(", ")}`,
             );
+            continue;
+          }
+        }
+
+        // Decrypt (and inflate for suites 03/04) encrypted Hashtree leaf blobs
+        if (tryFile.key && currentFileData && !isAlreadyDecompressed) {
+          try {
+            currentFileData = await decryptHashtreeBlob(currentFileData, tryFile.key, {
+              expectedSize: tryFile.size,
+            });
+          } catch (decryptError) {
+            log.warn(`Failed to decrypt Hashtree blob ${fileSha256}: ${decryptError}`);
+            this.fileCache.delete(rawCacheKey);
             continue;
           }
         }

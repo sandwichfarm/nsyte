@@ -1,22 +1,29 @@
-import { encodeHex } from "@std/encoding/hex";
-import { assertEquals } from "@std/assert";
+import { decodeHex, encodeHex } from "@std/encoding/hex";
+import { assertEquals, assertRejects } from "@std/assert";
 import { describe, it } from "@std/testing/bdd";
 import type { NostrEvent } from "applesauce-core/helpers";
 import {
   buildHashtreeDirectoryBlobs,
+  decryptHashtreeBlob,
   encodeHashtreeManifest,
+  encryptHashtreeLeaf,
   HASHTREE_DIRECTORY_MEDIA_TYPE,
+  HASHTREE_ENCRYPTED_MEDIA_TYPE,
   HASHTREE_LINK_BLOB,
   HASHTREE_LINK_DIR,
   HASHTREE_LINK_FANOUT,
   HASHTREE_LINK_FILE,
+  HASHTREE_MAX_LINKS,
 } from "../../src/lib/hashtree.ts";
 import {
   createSiteManifestTemplate,
   createSnapshotTemplate,
+  getManifestHashtreeRef,
   getManifestHashtreeRoot,
   getOrComputeManifestAggregateTag,
-  NSITE_NAME_SITE_KIND,
+  NSITE_HASHTREE_NAME_SITE_KIND,
+  NSITE_HASHTREE_ROOT_SITE_KIND,
+  NSITE_HASHTREE_SNAPSHOT_KIND,
 } from "../../src/lib/manifest.ts";
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -110,8 +117,9 @@ describe("Hashtree NIP-5A manifest encoding", () => {
     assertEquals(fanoutBuilt.blobs.some((b) => b.sha256 === fanoutBuilt.rootHash), true);
   });
 
-  it("emits x/hashtree without path tags and preserves it in kind 5128 snapshots", async () => {
+  it("emits kind 15138/35138 Hashtree manifests with optional key and preserves them in kind 5138 snapshots", async () => {
     const rootHash = "16121fa792b3afc72ec8bfc1dc85060518b6adba1429973ecc12891165cbe67e";
+    const rootKey = `01${"ab".repeat(32)}`;
     const template = createSiteManifestTemplate(
       [{ path: "/test.txt", sha256: "ab".repeat(32), size: 100 }],
       "docs",
@@ -119,14 +127,26 @@ describe("Hashtree NIP-5A manifest encoding", () => {
         title: "Docs",
         servers: ["https://blossom.example"],
         hashtreeRoot: rootHash,
+        hashtreeKey: rootKey,
         omitPaths: true,
       },
       1_727_373_475,
     );
 
-    assertEquals(template.kind, NSITE_NAME_SITE_KIND);
+    assertEquals(template.kind, NSITE_HASHTREE_NAME_SITE_KIND);
     assertEquals(template.tags.some((t) => t[0] === "path"), false);
+    assertEquals(template.tags.filter((t) => t[0] === "x"), [["x", rootHash]]);
+    assertEquals(template.tags.filter((t) => t[0] === "key"), [["key", rootKey]]);
     assertEquals(getManifestHashtreeRoot(template), rootHash);
+    assertEquals(getManifestHashtreeRef(template), { sha256: rootHash, key: rootKey });
+
+    const rootSiteTemplate = createSiteManifestTemplate(
+      [{ path: "/index.html", sha256: "ab".repeat(32), size: 100 }],
+      undefined,
+      { hashtreeRoot: rootHash, omitPaths: true },
+      1_727_373_475,
+    );
+    assertEquals(rootSiteTemplate.kind, NSITE_HASHTREE_ROOT_SITE_KIND);
 
     const sourceEvent: NostrEvent = {
       ...template,
@@ -137,15 +157,74 @@ describe("Hashtree NIP-5A manifest encoding", () => {
     assertEquals(await getOrComputeManifestAggregateTag(sourceEvent), [
       "x",
       rootHash,
-      "hashtree",
     ]);
 
     const snapshot = await createSnapshotTemplate(sourceEvent, 1_727_373_500);
-    assertEquals(snapshot.kind, 5128);
+    assertEquals(snapshot.kind, NSITE_HASHTREE_SNAPSHOT_KIND);
     assertEquals(snapshot.tags.some((t) => t[0] === "path"), false);
-    assertEquals(
-      snapshot.tags.filter((t) => t[0] === "x"),
-      [["x", rootHash, "hashtree"]],
+    assertEquals(snapshot.tags.filter((t) => t[0] === "x"), [["x", rootHash]]);
+    assertEquals(snapshot.tags.filter((t) => t[0] === "key"), [["key", rootKey]]);
+  });
+
+  it("matches published hashtree-spec chk-deflate-v1 and rnd-deflate-v1 vectors and encrypts compressible leaves with suite 03", async () => {
+    const helloRepeat = new TextEncoder().encode(
+      "hello hello hello hello hello hello hello hello",
     );
+    const chkDeflateBytes = decodeHex("979b95402c9eb35316c7a5173276f6d55b2f4b37d8ba7b9857b583");
+    const chkDeflateKey = "033b5a6262aa129244644e8ce77744dd42d99838642cb52d5e2c3efe0761db9ab7";
+    assertEquals(
+      await decryptHashtreeBlob(chkDeflateBytes, chkDeflateKey, {
+        expectedSize: helloRepeat.length,
+      }),
+      helloRepeat,
+    );
+
+    const rndDeflateBytes = decodeHex(
+      "000102030405060708090a0bf0ccdeb85d379ab8c1a33824d3ba52af95a8aeec6a0ef8a5d1727a",
+    );
+    const rndDeflateKey = `04${"04".repeat(32)}`;
+    assertEquals(
+      await decryptHashtreeBlob(rndDeflateBytes, rndDeflateKey, {
+        expectedSize: helloRepeat.length,
+      }),
+      helloRepeat,
+    );
+
+    await assertRejects(() =>
+      decryptHashtreeBlob(chkDeflateBytes, chkDeflateKey, { expectedSize: helloRepeat.length - 1 })
+    );
+    await assertRejects(() => decryptHashtreeBlob(chkDeflateBytes, chkDeflateKey, { maxSize: 16 }));
+
+    const small = new TextEncoder().encode("short text");
+    const smallEnc = await encryptHashtreeLeaf(small, { compress: true });
+    assertEquals(smallEnc.key.slice(0, 2), "01");
+    assertEquals(
+      await decryptHashtreeBlob(smallEnc.bytes, smallEnc.key, { expectedSize: small.length }),
+      small,
+    );
+
+    const compressible = new TextEncoder().encode(
+      "<html><body>hello hashtree</body></html>\n".repeat(200),
+    );
+    const compEnc = await encryptHashtreeLeaf(compressible, { compress: true });
+    assertEquals(compEnc.key.slice(0, 2), "03");
+    assertEquals(compEnc.bytes.length < compressible.length / 4, true);
+    assertEquals(
+      await decryptHashtreeBlob(compEnc.bytes, compEnc.key, { expectedSize: compressible.length }),
+      compressible,
+    );
+
+    const tree = await buildHashtreeDirectoryBlobs(
+      [{
+        path: "/index.html",
+        sha256: compEnc.sha256,
+        key: compEnc.key,
+        size: compressible.length,
+      }],
+      HASHTREE_MAX_LINKS,
+      { encrypt: true },
+    );
+    assertEquals(tree.rootKey?.slice(0, 2), "01");
+    assertEquals(tree.blobs[0].contentType, HASHTREE_ENCRYPTED_MEDIA_TYPE);
   });
 });

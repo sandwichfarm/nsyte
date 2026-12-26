@@ -177,10 +177,10 @@ nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 credential from the pipeline's secret store; nsyte reads no environment variable itself, the name is
 yours. Never echo the variable or pass a literal.
 
-Large sites: a manifest above common relay limits (64 KiB or 2000 tags, roughly 550+ files) may be
-rejected by relays. In CI nsyte only warns. Add `--auto-hashtree` to switch to a Hashtree directory
-root automatically when the site is that large; small sites keep `path` tags. The gateway serving
-the site must support Hashtree.
+Relays may reject manifests over 64 KiB or 2000 tags (roughly 550+ files). In CI nsyte warns by
+default. If the gateway supports Hashtree, add `--auto-hashtree` to switch oversized manifests to
+kind `15138` (root) or `35138` (named). Small sites keep `path` tags. Both `--hashtree` and
+`--encrypt` select Hashtree regardless of size. The automatic switch leaves encryption off.
 
 ### GitHub Actions (pinned binary)
 

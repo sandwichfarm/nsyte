@@ -39,8 +39,8 @@ nsyte deploy <folder> [options]
 - `--publish-app-handler` — Publish NIP-89 app handler announcement (Kind 31990) (default: false)
 - `--handler-kinds <kinds>` — Event kinds this nsite can handle (comma-separated)
 - `--fallback <file>` — An HTML file to reference as 404.html (creates path mapping with same hash)
-- `-d, --name <name>` — The site identifier for named sites (kind 35128). If not provided, deploys
-  root site (kind 15128)
+- `-d, --name <name>` — Deploy a named site (kind `35128` or Hashtree `35138`). Without a name in
+  the command or config, deploy a root site (kind `15128` or Hashtree `15138`).
 - `--dry-run` — Preview what would be deployed without uploading or publishing (default: false)
 - `--dry-run-output <dir>` — Output directory for dry-run event previews (default:
   `/tmp/nsyte-dry-run-{timestamp}/`)
@@ -51,22 +51,31 @@ nsyte deploy <folder> [options]
 - `--skip-secrets-scan` — Skip the pre-deploy secrets scan (default: false)
 - `--scan-level <level>` — Secrets scan sensitivity level: `low`, `medium`, or `high` (default:
   `medium`)
-- `--hashtree` — Publish a content-addressed Hashtree directory root
-  (`["x", "<sha256>", "hashtree"]`) to Blossom instead of flat `path` tags (default: false)
+- `--hashtree` — Upload a Hashtree directory to Blossom and publish its root in a single
+  `["x", "<sha256>"]` tag (default: false)
 - `--auto-hashtree` — Switch to `--hashtree` without prompting, only when the site manifest exceeds
-  common relay limits. Use in CI (default: false)
+  common relay limits (default: false)
+- `--encrypt` — Encrypt Hashtree files and directory manifests. Implies `--hashtree` and compresses
+  compressible leaves of at least 2 KiB with `chk-deflate-v1`. The published event includes the root
+  key in a `key` tag, so anyone who can read the event can decrypt the site (default: false).
+- `--no-compress` — Disable raw DEFLATE compression with `--encrypt` and use `chk-v1` for all
+  leaves.
 
 ### Large sites
 
-Before uploading, `nsyte deploy` measures the site manifest it would publish. Most relays reject
-events larger than 64 KiB or with more than 2000 tags (the strfry defaults), which a flat manifest
-reaches at roughly 550 paths. When a deploy is above either limit and `--hashtree` was not passed,
-nsyte explains the problem and asks whether to deploy with Hashtree instead. With
-`--non-interactive` (or without a terminal) it prints the warning and continues with `path` tags.
+Before uploading, `nsyte deploy` checks the flat manifest against common relay limits of 64 KiB or
+2000 tags. A site can reach the size limit at roughly 550 paths, depending on their length. Above
+either limit, nsyte offers to switch to Hashtree. The serving gateway must support Hashtree.
 
-- `--hashtree` always deploys with Hashtree and skips the check.
-- `--auto-hashtree` deploys with Hashtree only when the site is above a limit, without prompting.
-  Use it in CI so large sites escalate automatically and small sites keep `path` tags:
+- With `--non-interactive` or without a terminal, nsyte warns and keeps `path` tags by default.
+- `--auto-hashtree` switches only oversized sites to Hashtree without prompting. Small sites keep
+  `path` tags. The switch does not enable encryption.
+- `--hashtree` and `--encrypt` always use Hashtree and skip the size check, even with
+  `--auto-hashtree`.
+- `--dry-run` writes size warnings to stderr and previews the selected kind without prompting about
+  the manifest format.
+
+To let CI choose the format for each deploy, run
 
 ```bash
 nsyte deploy ./dist --non-interactive --auto-hashtree --sec "$NBUNK_SECRET"
@@ -119,7 +128,7 @@ nsyte deploy dist --use-fallbacks
 Preview deploy events without uploading or publishing:
 
 ```bash
-nsyte deploy dist --dry-run --dry-run-show-kinds 15128,31990
+nsyte deploy dist --dry-run --auto-hashtree --dry-run-show-kinds 15128,15138,35128,35138,31990
 ```
 
 ## How it Works
@@ -129,8 +138,8 @@ The deploy command:
 1. **Scans** your local directory for files
 2. **Compares** with previously deployed files (using SHA256 hashes)
 3. **Uploads** only changed or new files to Blossom servers
-4. **Publishes** the site manifest event (kind 15128 for root sites, 35128 for named sites) to
-   configured relays
+4. **Publishes** the site manifest to configured relays. Flat manifests use kind `15128` for root
+   sites and `35128` for named sites. Hashtree manifests use `15138` and `35138` respectively.
 5. **Optionally publishes** metadata events for discovery
 
 ## Authentication

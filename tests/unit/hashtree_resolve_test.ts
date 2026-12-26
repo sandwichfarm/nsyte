@@ -223,4 +223,40 @@ describe("resolveManifestFiles", () => {
     assertEquals(result.treeBlobHashes, [built.rootHash]);
     assertEquals(typeof result.error, "string");
   });
+
+  it("round-trips an encrypted Hashtree site with compressed suite 03 leaves", async () => {
+    const { encryptHashtreeLeaf, decryptHashtreeBlob, HASHTREE_MAX_LINKS } = await import(
+      "../../src/lib/hashtree.ts"
+    );
+    const html = new TextEncoder().encode(
+      "<h1>Hello compressed encrypted nsite!</h1>\n".repeat(120),
+    );
+    const leaf = await encryptHashtreeLeaf(html, { compress: true });
+    assertEquals(leaf.key.slice(0, 2), "03");
+
+    const built = await buildHashtreeDirectoryBlobs(
+      [{ path: "/index.html", sha256: leaf.sha256, key: leaf.key, size: html.length }],
+      HASHTREE_MAX_LINKS,
+      { encrypt: true },
+    );
+    const event = toEvent(createSiteManifestTemplate([], undefined, {
+      hashtreeRoot: built.rootHash,
+      hashtreeKey: built.rootKey,
+      omitPaths: true,
+    }));
+    assertEquals(isHashtreeOnlyManifest(event), true);
+
+    const resolved = await resolveManifestFiles(event, { fetchBlob: fetcherFor(built.blobs) });
+    assertEquals(resolved.source, "hashtree");
+    assertEquals(resolved.files.length, 1);
+    assertEquals(resolved.files[0].path, "/index.html");
+    assertEquals(resolved.files[0].key, leaf.key);
+    assertEquals(resolved.files[0].size, html.length);
+    assertEquals(
+      await decryptHashtreeBlob(leaf.bytes, resolved.files[0].key!, {
+        expectedSize: resolved.files[0].size,
+      }),
+      html,
+    );
+  });
 });

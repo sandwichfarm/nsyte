@@ -3,6 +3,7 @@ import { ensureDir } from "@std/fs/ensure-dir";
 import { dirname, join } from "@std/path";
 import { ProgressRenderer } from "../ui/progress.ts";
 import { createLogger } from "./logger.ts";
+import { decryptHashtreeBlob } from "./hashtree.ts";
 import type { FileEntry } from "./nostr.ts";
 import { listTrustedRemoteFiles } from "./site-manifest.ts";
 import type { ByteArray } from "./types.ts";
@@ -164,7 +165,10 @@ export class DownloadService {
         const fileData = await this.downloadFromServer(server, file.sha256);
 
         if (fileData) {
-          await this.saveFile(outputPath, fileData);
+          const outputData = file.key
+            ? await decryptHashtreeBlob(fileData, file.key, { expectedSize: file.size })
+            : fileData;
+          await this.saveFile(outputPath, outputData);
 
           if (options.verbose) {
             log.info(`Downloaded ${file.path} from ${server}`);

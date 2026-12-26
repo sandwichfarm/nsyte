@@ -1,5 +1,9 @@
 import { getSeenRelays, type NostrEvent, relaySet } from "applesauce-core/helpers";
-import { getManifestRelays, NSITE_NAME_SITE_KIND, NSITE_ROOT_SITE_KIND } from "./manifest.ts";
+import {
+  getManifestRelays,
+  NSITE_NAME_MANIFEST_KINDS,
+  NSITE_ROOT_MANIFEST_KINDS,
+} from "./manifest.ts";
 import { fetchSiteManifestEventFromRelays, getUserOutboxes, syncEvents } from "./nostr.ts";
 import type { FileEntry, FileEntryWithSources } from "./nostr.ts";
 import { resolveManifestFiles, type ResolveManifestFilesOptions } from "./manifest-files.ts";
@@ -44,7 +48,7 @@ function pickNewerManifest(a: NostrEvent | null, b: NostrEvent | null): NostrEve
     return a.created_at > b.created_at ? a : b;
   }
 
-  return a.id >= b.id ? a : b;
+  return a.id <= b.id ? a : b;
 }
 
 export function sortManifestEvents(events: NostrEvent[]): NostrEvent[] {
@@ -71,8 +75,8 @@ async function fetchSiteManifestEvents(
     const events = await syncEvents(
       relays,
       identifier
-        ? { kinds: [NSITE_NAME_SITE_KIND], authors: [pubkey], "#d": [identifier] }
-        : { kinds: [NSITE_ROOT_SITE_KIND], authors: [pubkey] },
+        ? { kinds: NSITE_NAME_MANIFEST_KINDS, authors: [pubkey], "#d": [identifier] }
+        : { kinds: NSITE_ROOT_MANIFEST_KINDS, authors: [pubkey] },
     );
 
     return sortManifestEvents(events);
@@ -193,6 +197,7 @@ export async function resolveManifestFileEntries(
   return resolved.files.map((file) => ({
     path: file.path,
     sha256: file.sha256,
+    ...(file.key ? { key: file.key } : {}),
     event: manifestEvent,
     size: file.size ?? 0,
   })).sort((a, b) => a.path.localeCompare(b.path));
