@@ -70,3 +70,11 @@ jobs:
             --servers ${{ env.SERVERS }} \
             --fallback "/index.html"
 ```
+
+### Large sites
+
+A site with many files (roughly 550 or more) can produce a manifest above common relay limits. In
+CI, nsyte warns by default. If your gateway supports Hashtree, add `--auto-hashtree` to switch
+oversized sites to kind `15138` (root) or `35138` (named). Small sites keep flat `path` tags. Both
+`--hashtree` and `--encrypt` select Hashtree regardless of size. See
+[deploy](../usage/commands/deploy.md#large-sites).

@@ -177,6 +177,11 @@ nsyte deploy ./dist --non-interactive --sec "$NBUNK_SECRET"
 credential from the pipeline's secret store; nsyte reads no environment variable itself, the name is
 yours. Never echo the variable or pass a literal.
 
+Relays may reject manifests over 64 KiB or 2000 tags (roughly 550+ files). In CI nsyte warns by
+default. If the gateway supports Hashtree, add `--auto-hashtree` to switch oversized manifests to
+kind `15138` (root) or `35138` (named). Small sites keep `path` tags. Both `--hashtree` and
+`--encrypt` select Hashtree regardless of size. The automatic switch leaves encryption off.
+
 ### GitHub Actions (pinned binary)
 
 ```yaml
@@ -292,6 +297,8 @@ Typical trigger: a job that runs only on `v*` tags, after the deploy job.
 
 - **Job hangs, then times out** — a prompt was hit without a TTY. Add `--non-interactive`; with the
   action, this is automatic.
+- **"Your site has N paths … may be rejected by relays"** — the flat manifest is above common relay
+  limits. Add `--auto-hashtree` (or `--hashtree`) to the deploy command.
 - **"waiting for bunker" / NIP-46 timeout** — the signer app is offline or not on the relay in the
   bunker URL. Start the signer; check the relay is reachable from the runner.
 - **"No signing method provided"** — `--sec`/`nbunksec` was empty. GitHub does not expose secrets to
